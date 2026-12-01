@@ -238,6 +238,7 @@ Windows runner でも同じレシピが成立する——パスは runner のテ
 
 - `package.json` の dotenvx 呼び出しを `_dotenvx` へ揃える
 - ホスト実行の入口を `karakuri-run` 経由にする
+- プロジェクトの devDependencies に `@dotenvx/dotenvx` を入れる
 - ワークツリーに置いていた dotenvx の私鍵ファイルを消す
 - CI に shim ディレクトリの `PATH` を足す（上記レシピ）
 
