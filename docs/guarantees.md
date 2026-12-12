@@ -480,6 +480,16 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 - Docker に繋がらない実行は、状態ファイルに触れない。スケジュール実行なら 0 で、`run` なら非ゼロで終わる（テスト: "docker unreachable, manual run: exits non-zero" / "docker unreachable, manual run: stderr mentions docker" / "docker unreachable, manual run: the status file is not touched" / "docker unreachable, scheduled run: exits 0" / "docker unreachable, scheduled run: stderr mentions docker" / "docker unreachable, scheduled run: the status file is not touched" / "docker unreachable, existing status file: exits non-zero" / "docker unreachable, existing status file: left untouched"）（起源: `0052a-proxy-log-interval`）
 - `proxy-log-setup.sh install` は `--interval <時間>` で 1 以上 168 以下の整数を受け付け、省略時は 24 にする。それ以外の値や未知の引数では非ゼロで終わり、何も配置しない（テスト: "install --interval 1: exits 0" / "install --interval 1: interval file content" / "install --interval 168: exits 0" / "install --interval 168: interval file content" / "install default interval: exits 0" / "install default interval: interval file content is 24" / "install --interval '0': exits non-zero" / "install --interval '0': nothing was placed" / "install --interval '169': exits non-zero" / "install --interval '169': nothing was placed" / "install --interval 'abc': exits non-zero" / "install --interval 'abc': nothing was placed" / "install --interval '1.5': exits non-zero" / "install --interval '1.5': nothing was placed" / "install --interval '-1': exits non-zero" / "install --interval '-1': nothing was placed" / "install --interval '08': exits non-zero" / "install --interval '08': nothing was placed" / "install --interval '010': exits non-zero" / "install --interval '010': nothing was placed" / "install --interval '': exits non-zero" / "install --interval '': nothing was placed" / "install --interval with no value: exits non-zero" / "install --interval with no value: nothing was placed" / "install unknown flag: exits non-zero" / "install unknown flag: nothing was placed"）（起源: `0052a-proxy-log-interval`）
 
+### 27. `.github/scripts/tests/base-major-check.test.sh` — `.github/scripts/base-major-check.sh`
+
+起源: `0071-base-major-tag-check`
+
+- 土台が前のリリースと異なり、今回の major が前のリリースの major 以下のとき、判定は止める（テスト: "土台が変わったのに major が上がっていない -> 止める" / "土台が変わったのに今回の major が前より小さい -> 止める" / "devcontainer-base: 土台が変わり major が同じ -> 止める"）
+- 土台が前のリリースと同じなら、major を上げていなくても止めない（テスト: "土台が同じなら major が上がっていなくても通す"）
+- 前のリリースは、同じ接頭辞のタグのうち今回より小さい版の最大である。旧系統への patch は、その系統の直前の版と比べる（テスト: "旧系統への patch は最新タグでなく同系統の直前と比べる"）
+- 前のリリースが無いとき、判定は止めない（テスト: "前のリリースが無いとき通す"）
+- **否定対照:** 今回・前のリリースのどちらかで土台を読み出せないとき、判定は通過を返さず止める（テスト: "否定対照: 土台を読み出せないとき通さない (今回)" / "否定対照: 土台を読み出せないとき通さない (前のリリース)" / "否定対照: 土台を読み出せないとき通さない (base が非ゼロで空を返す)"）
+
 ## Unverified Promises
 
 ### C-2a — `未検証の約束 (テスト困難: CI の runtime-base ワークフローが、push 済みイメージを両アーキで smoke test する)`
@@ -587,6 +597,12 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 起源: `0064-devcontainer-base-virtiofs-git`
 
 - devcontainer-base の dev では、`/workspaces` 配下のリポジトリを、所有者の uid が一時的に食い違って見えても git が拒否しない
+
+### K-a — `未検証の約束 (テスト困難: タグの push でしか走らない。次の runtime-base / devcontainer-base のリリースで、検査のステップが走ったことを Actions のログで確かめる)`
+
+起源: `0071-base-major-tag-check`
+
+- runtime-base / devcontainer-base のリリースタグの push で、土台が前のリリースから変わったのにイメージの major が上がっていなければ、イメージを GHCR へ push せずにワークフローが失敗する
 
 ## 境界宣言
 

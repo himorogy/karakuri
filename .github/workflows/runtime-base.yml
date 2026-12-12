@@ -73,6 +73,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # 前のリリースのタグと Dockerfile を読む
 
       # タグ名 runtime-base-v3.0.0 から 3.0.0 を取り出す。
       # metadata-action の type=semver は value を明示すれば ref に依存しない。
@@ -87,6 +89,19 @@ jobs:
             exit 1
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Check base major against previous release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-base-v')
+        run: |
+          script=.github/scripts/base-major-check.sh
+          dockerfile=images/runtime-base/Dockerfile
+          prev="$("$script" previous runtime-base-v "${GITHUB_REF_NAME}" < <(git tag -l 'runtime-base-v*'))"
+          this_base="$("$script" base runtime-base < "$dockerfile")" || this_base=""
+          prev_base=""
+          if [ -n "$prev" ]; then
+            prev_base="$(git show "${prev}:${dockerfile}" | "$script" base runtime-base)" || prev_base=""
+          fi
+          "$script" judge "${GITHUB_REF_NAME}" "$prev" "$this_base" "$prev_base"
 
       # push するのはリリースタグのとき、または dispatch で明示指定したとき。
       - name: Decide whether to push
