@@ -1596,7 +1596,7 @@ measure M9 "3 ケースのまとめ (A/B の合計は二重計上を避けて計
 # 推測 (docker が無い環境のため未実行・未確認):
 #   - $HOME はこのイメージ内で uid 1000 実行時に /home/node へ解決される、
 #     という前提で書いている。images/runtime-base/Dockerfile は ENV HOME=
-#     を明示していない (base image node:24 が uid 1000 の "node" ユーザーを
+#     を明示していない (base image node が uid 1000 の "node" ユーザーを
 #     home /home/node で作っている想定に依存)。compose-src-tmpfs(-exec).yaml
 #     が /home/node へ tmpfs を割り当てているのもこの前提に沿っている
 #     (M9-a のコメント参照)。もし $HOME が実際には空/未設定だった場合、

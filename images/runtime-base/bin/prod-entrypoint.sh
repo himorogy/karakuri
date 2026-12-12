@@ -47,7 +47,7 @@ export GIT_ASKPASS=/usr/local/bin/git-askpass
 #
 # 検査手段は /proc/mounts の該当行を読むだけに留める。`mount` コマンドの
 # 出力を併用する案もあったが、mount(8) はこのイメージに必須の依存として
-# 入れておらず (util-linux は node:24 ベースイメージに元から入っているが、
+# 入れておらず (util-linux は node ベースイメージに元から入っているが、
 # 明示的な依存として管理していない)、/proc/mounts は procfs がマウント
 # されていれば常に読めるカーネル由来の情報源なので、外部コマンドに頼らず
 # 検査できるこちらを選んだ (この判断は docker が使える環境での実測なしに
