@@ -3,7 +3,7 @@
 prod container と devcontainer の**共通土台**になるイメージ。
 
 ```
-ghcr.io/himorogy/runtime-base:2
+ghcr.io/himorogy/runtime-base:3
 ```
 
 `images/devcontainer-base` はこのイメージを `FROM` で継承する。二層にしている理由は、prod
@@ -22,7 +22,7 @@ ghcr.io/himorogy/runtime-base:2
 
 | 種別 | 中身 |
 |---|---|
-| 実行系 | Node 24（Debian 13 trixie 土台）、pnpm 12、dotenvx、wrangler、git、gh |
+| 実行系 | Node 26（Debian 13 trixie 土台）、pnpm 12、dotenvx、wrangler、git、gh |
 | secret 注入 | `wrangler` / `gh` / `dotenvx` の shim、`prod-entrypoint.sh`、`git-credential-gh-token`、`git-askpass` |
 | 制約 | `core.hooksPath` + pre-commit hook、egress-guard 本体と sudoers、github.com の credential helper の固定（`GIT_CONFIG_COUNT` 系）と `git-auth-check` |
 
@@ -623,10 +623,13 @@ file:.git/config      /tmp/local-hooks        ← 実効値はこちら
 タグを push するとマルチアーキビルドが走り GHCR へ push される。
 
 ```sh
-git tag runtime-base-v2.0.0 && git push origin runtime-base-v2.0.0
+git tag runtime-base-v3.0.0 && git push origin runtime-base-v3.0.0
 ```
 
-`:2.0.0` / `:2.0` / `:2` / `sha-xxxxxxx` が付く。
+`:3.0.0` / `:3.0` / `:3` / `sha-xxxxxxx` が付く。
+
+浮動タグ `:N` の中では、土台の Node と Debian のメジャー版を変えない。変えるときはイメージの
+メジャー版を上げる。この約束を機械では検査していない。タグを打つ人が守る。
 
 **リリース順は runtime-base → devcontainer-base。** devcontainer-base は
 `FROM ghcr.io/himorogy/runtime-base:${RUNTIME_BASE_VERSION}` で載るため、runtime-base が
@@ -657,7 +660,7 @@ public にしておくと利用側の `docker pull` に認証が要らなくな�
 | 参照元 | 参照の仕方 | 理由 |
 |---|---|---|
 | `compose.prod.yaml` | `@sha256:<digest>` で digest pin | prod は「変わらないこと」に価値がある。タグは後から指す先を変えられる |
-| `devcontainer-base` | `:2` を追随 | 改善を伝播させたい |
+| `devcontainer-base` | `:3` を追随 | 改善を伝播させたい |
 
 ---
 

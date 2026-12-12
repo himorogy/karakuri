@@ -10,7 +10,7 @@
 # 超えないようにする (設計書 docs/prod-secret-isolation-design.md §4.5
 # の配置規約 「能力は最小に、制約は最大に」)。
 # =============================================================================
-FROM node:24-trixie
+FROM node:26-trixie
 
 ARG USERNAME=node
 ARG TZ=Asia/Tokyo
@@ -55,8 +55,8 @@ RUN ln -snf "/usr/share/zoneinfo/${TZ}" /etc/localtime \
 # 対話体験専用パッケージは devcontainer-base 側に積む。
 #
 # init-project-firewall.sh の require_commands() が要求するのは iptables /
-# iptables-restore / ipset / jq / curl / dig / ip。curl は node:24-trixie に同梱の
-# ため並べていない (上流が外したら追加すること)。dig は bind9-dnsutils が (trixie に dnsutils は無い)、ip は
+# iptables-restore / ipset / jq / curl / dig / ip。curl は土台の同梱に頼らず
+# 明示的に入れる。dig は bind9-dnsutils が (trixie に dnsutils は無い)、ip は
 # iproute2 が提供する。aggregate は必須ではなく欠けても警告に留まるが
 # (GitHub meta API の CIDR を圧縮しないまま ipset へ積むだけになる)、常に
 # 入れておく。
@@ -65,6 +65,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       gh \
       sudo \
       jq \
+      curl \
       iptables \
       ipset \
       iproute2 \
