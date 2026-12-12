@@ -549,6 +549,7 @@ panic テーブルが適用され、loopback 以外の通信はできない状�
 1. `firewall.json` を `mode: "audit"` にして**再ビルドする**（再接続では反映されません）
 2. 問題の操作を一通り行う
 3. 遮断先を読み、名前に戻す。**`layer: "l3"`** では `egress-audit-v4` に溜まった宛先を読みます。既定の **`layer: "l7"`** では [proxy のログを読む](#proxy-のログを読む)にある `egress-proxy` の access log を読みます（すでに名前で記録されているので、戻す作業は不要です）
+   - **宛先はクライアントのライブラリが決めます。** 設定したホストとは別のホスト（共用の API ホストなど）へ送るライブラリがあるため、`allowDomains` を絞って 403 が出たら、access log に出た宛先の名前を見てください
 4. 必要なものを `allowDomains` / `allowCidrs` に足し、`enforce` に戻して再ビルドする
 5. 同じ操作が通ることを確かめる
 
@@ -614,6 +615,25 @@ allowlist は**起動時に解決した IP の集合**です。**その起動の
 **`allowCidrs` での代用は多くの場合採れません。** Fastly の公開レンジは 19 件・**304,128 アドレス**あり、Fastly 上の全サイトへの経路を開くことになります。
 
 仕様上の位置づけは [`docs/archive/egress-guard-spec.md`](../../../docs/archive/egress-guard-spec.md) §9.7。**構造的な解決は同 §10.1（L7 proxy 移行）です。** 名前で判定する層に移せば、アドレスがどれだけ動いても関係がなくなります。
+
+## L7 で通るポートは 443 番と 80 番だけです
+
+`layer: "l7"`（既定）で外へ出られるのは、**443 番への `CONNECT` と、80 番の平文 HTTP だけです。** `images/egress-proxy/squid.conf` の `SSL_ports` / `HTTP_ports` と、それを許可する `http_access allow` の2行がこの2つしか開けていません。
+
+Postgres の 5432 番のような、それ以外のポートへの接続は、`allowDomains` に宛先を書いても proxy が拒否します。**`allowHostPorts` はホスト網への L3 の許可であり、外部の宛先には効きません。**
+
+**回避策: 同じ相手に HTTP(S) で話す経路があれば、それを使ってください。** DB なら HTTP 経由で接続するドライバなどです。
+
+## proxy の環境変数を読まないクライアントの通信は、外へ出られません
+
+dev には proxy 以外に外へ出る経路がないので、`HTTPS_PROXY` などを見ずに直接つなぐクライアントの通信は止まります。ssh の場合は [L7 sidecar を用意する](#l7-sidecar-を用意する)に書いたとおりです。
+
+例は `wrangler dev` です。**Worker（workerd）の `fetch()` は proxy の環境変数を読みません。** wrangler の proxy の設定が効くのは wrangler 自身の通信だけです。wrangler 4.173.1 / miniflare 5.20261208.1 で、proxy の環境変数を設定しても Worker の `fetch()` が名前解決で失敗することを確かめました（2026-12-13）。上流では対応しない扱いで閉じられています。
+
+**回避策: wrangler の `unstable_startWorker` に `dev.outboundService` を渡してください。** Worker の外向き通信を Node 側の関数で受け、Node の `fetch` に中継します。`NODE_USE_ENV_PROXY=1` を設定した Node の `fetch` は proxy を通ります。
+
+- `unstable_` の API で、公開の型定義にもありません。版で変わりうるので、使う版で確かめてください
+- wrangler 4.173.1 で GET が通りました。利用側では wrangler 4.158.0 で GET / POST とも通りました。リダイレクトは未確認です
 
 ## 起動後に外部から取得する作業は成立しません
 
