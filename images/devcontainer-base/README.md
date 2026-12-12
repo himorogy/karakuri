@@ -314,8 +314,9 @@ docker run --rm "$IMAGE" sh -c 'echo $LANG; locale'          # C.UTF-8
 #    ERR_PNPM_BAD_PM_VERSION で止まる。切り替えたいときは pnpm_config_pm_on_fail を上書きする）
 docker run --rm "$IMAGE" pnpm --version
 
-# 4. bash 履歴の永続化
-docker run --rm "$IMAGE" bash -c 'echo $HISTFILE'            # /commandhistory/.bash_history
+# 4. bash 履歴の永続化（HISTFILE は /etc/bash.bashrc の export で、対話シェルしか読まない。
+#    bash -ic は同ファイルの他の行の出力も先に出すので、期待値は最後の行で見る）
+docker run --rm "$IMAGE" bash -ic 'echo $HISTFILE' | tail -n 1   # /commandhistory/.bash_history
 
 # 5. 非対話シェルにプロンプト汚染がないか（余計な出力がなければ OK）
 docker run --rm "$IMAGE" zsh -c 'echo ---; git --version; echo ---'
