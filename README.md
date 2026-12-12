@@ -30,7 +30,7 @@ git に入るのを止める検査。pre-commit hook と CI が**同じ 1 本の
 ### 三者の関係
 
 ```
-ghcr.io/himorogy/devcontainer-base:3     ← images/devcontainer-base
+ghcr.io/himorogy/devcontainer-base:4     ← images/devcontainer-base
   ├─ Node / pnpm / git / gh / ripgrep / crit …
   ├─ egress-guard 本体（スクリプトと sudoers）
   │     ↑ images/shared/egress-guard（このリポジトリ）のソースをビルド時に焼く
@@ -38,7 +38,7 @@ ghcr.io/himorogy/devcontainer-base:3     ← images/devcontainer-base
         ↑ core.hooksPath をイメージに焼いてあるので全リポジトリに効く
 
 プロジェクトの .devcontainer/Dockerfile
-  ├─ FROM ghcr.io/himorogy/devcontainer-base:3
+  ├─ FROM ghcr.io/himorogy/devcontainer-base:4
   └─ firewall.json（許可ドメイン。プロジェクトごとに異なる）
 
 プロジェクトの package.json

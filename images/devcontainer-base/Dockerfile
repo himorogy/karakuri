@@ -15,7 +15,7 @@ ARG CRIT_VERSION=v0.23.2
 # `ghcr.io/himorogy/runtime-base:` という壊れた参照になり、pull を試みる前に
 # 「invalid reference format」で落ちる。イメージが取得できないのとは別の失敗で、
 # エラーだけを読むと取り違えやすい。
-ARG RUNTIME_BASE_VERSION=2
+ARG RUNTIME_BASE_VERSION=3
 
 FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS crit-builder
 
