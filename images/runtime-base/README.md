@@ -628,6 +628,9 @@ git tag runtime-base-v3.0.0 && git push origin runtime-base-v3.0.0
 
 `:3.0.0` / `:3.0` / `:3` / `sha-xxxxxxx` が付く。
 
+浮動タグ `:N` の中では、土台の Node と Debian のメジャー版を変えない。変えるときはイメージの
+メジャー版を上げる。この約束を機械では検査していない。タグを打つ人が守る。
+
 **リリース順は runtime-base → devcontainer-base。** devcontainer-base は
 `FROM ghcr.io/himorogy/runtime-base:${RUNTIME_BASE_VERSION}` で載るため、runtime-base が
 GHCR に無い段階では pull に失敗する。実際に出るのは匿名トークン取得の
