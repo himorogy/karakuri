@@ -775,6 +775,125 @@ else
 	ng "--print-proxy-acl is refused when invoked through sudo (rc=$rc)"
 fi
 
+# --- allowDomains with a port or an IPv4 address ------------------------------
+
+echo "allowDomains ports and IPv4"
+
+for v in 'nodejs.org' '.example.com' '203.0.113.5' 'db.example.com:5432' \
+	'.example.com:8080' '203.0.113.5:22' 'db.example.com:5432-5440' \
+	'db.example.com:5432-5432' 'db.example.com:443' 'db.example.com:80' \
+	'db.example.com:65535'; do
+	check_config "version 2 accepts '$v'" accept "{\"version\":2,\"allowDomains\":[\"$v\"]}"
+done
+
+# Each of these is refused, and the message names the value.
+for v in '10.0.0.5' '10.0.0.5:22' '127.0.0.1' '169.254.169.254:80' '192.168.1.1' \
+	'::1' '[::1]:22' '2001:db8::1' '203.0.113.0/24' '203.0.113.5/32:22' \
+	'db.example.com:0' 'db.example.com:65536' 'db.example.com:99999' \
+	'db.example.com:05432' 'db.example.com:' 'db.example.com:abc' 'db.example.com:22a' \
+	'db.example.com:5440-5432' 'db.example.com:0-10' 'db.example.com:1-65536' \
+	'db.example.com:05-10' 'db.example.com:5432-' 'db.example.com:-5432' \
+	'db.example.com:1-2-3' 'db.example.com:5432:5433' ':5432' \
+	'*.example.com:5432' '*:5432' 'example:5432' '01.2.3.4' '203.0.113.5:0'; do
+	file="$TMPDIR_TEST/firewall.json"
+	printf '{"version":2,"allowDomains":["%s"]}' "$v" >"$file"
+	rc=0
+	out="$(bash "$FIREWALL_SH" --check-config --config "$file" 2>&1)" || rc=$?
+	if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qF -- "$v"; then
+		ok "version 2 rejects '$v' and names it"
+	else
+		ng "version 2 should reject '$v' and name it (rc=$rc)"
+	fi
+done
+
+for v in 'db.example.com:5432' '203.0.113.5' '203.0.113.5:22'; do
+	check_config "layer l3 rejects '$v'" reject "{\"version\":2,\"layer\":\"l3\",\"allowDomains\":[\"$v\"]}"
+	check_config "version 1 rejects '$v'" reject "{\"version\":1,\"allowDomains\":[\"$v\"]}"
+done
+check_config "layer l3 still accepts a plain name" accept '{"version":2,"layer":"l3","allowDomains":["example.com"]}'
+
+PORT_CFG='{"version":2,"allowDomains":["db.example.com:5432",".example.com:8080","db.example.com:5432-5440","203.0.113.5:22","203.0.113.5","plain.example.org","db.example.com:5432"]}'
+port_acl_for() { # <json> -> the --print-proxy-port-acl output, progress discarded
+	local file="$TMPDIR_TEST/firewall.json"
+	printf '%s' "$1" >"$file"
+	bash "$FIREWALL_SH" --print-proxy-port-acl --config "$file" 2>/dev/null
+}
+
+PORT_ACL="$(port_acl_for "$PORT_CFG")"
+if [ "$PORT_ACL" = "ip 203.0.113.5 22
+ip 203.0.113.5 default
+name .example.com 8080
+name db.example.com 5432
+name db.example.com 5432-5440" ]; then
+	ok "--print-proxy-port-acl lists each pair once, sorted"
+else
+	ng "--print-proxy-port-acl lists each pair once, sorted (got: $PORT_ACL)"
+fi
+
+rc=0
+out="$(port_acl_for '{"version":2,"allowDomains":["plain.example.org"]}')" || rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then
+	ok "--print-proxy-port-acl prints nothing when no entry has a port or is an IPv4 address"
+else
+	ng "--print-proxy-port-acl prints nothing when no entry has a port or is an IPv4 address (rc=$rc, got: $out)"
+fi
+
+ACL_WITH_PORTS="$(acl_for "$PORT_CFG")"
+if [ "$ACL_WITH_PORTS" = "plain.example.org" ]; then
+	ok "--print-proxy-acl leaves out the entries that carry a port or are IPv4"
+else
+	ng "--print-proxy-acl leaves out the entries that carry a port or are IPv4 (got: $ACL_WITH_PORTS)"
+fi
+
+LISTING_WITH_PORTS="$(listing_for "$PORT_CFG")"
+for v in 'db.example.com:5432' '.example.com:8080' 'db.example.com:5432-5440' '203.0.113.5:22' '203.0.113.5' 'plain.example.org'; do
+	says "--print-allowlist shows '$v' as written" "$LISTING_WITH_PORTS" "  $v"
+done
+
+rm -f "$ACL_NOEXEC_MARKER"
+printf '%s' "$PORT_CFG" >"$TMPDIR_TEST/firewall.json"
+rc=0
+out="$(PATH="$ACL_NOEXEC_BIN:$PATH" bash "$FIREWALL_SH" --print-proxy-port-acl --config "$TMPDIR_TEST/firewall.json" 2>&1)" || rc=$?
+if [ "$rc" -eq 0 ] && [ ! -f "$ACL_NOEXEC_MARKER" ]; then
+	ok "--print-proxy-port-acl runs no network or netfilter command"
+else
+	ng "--print-proxy-port-acl runs no network or netfilter command (rc=$rc)"
+fi
+
+rc=0
+printf '%s' '{"version":1,"allowCidrs":["0.0.0.0/0"]}' >"$TMPDIR_TEST/firewall.json"
+out="$(bash "$FIREWALL_SH" --print-proxy-port-acl --config "$TMPDIR_TEST/firewall.json" 2>&1)" || rc=$?
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "rejected allowCidrs entry"; then
+	ok "--print-proxy-port-acl refuses a configuration an apply would refuse"
+else
+	ng "--print-proxy-port-acl refuses a configuration an apply would refuse (rc=$rc)"
+fi
+
+rc=0
+out="$(SUDO_USER=node SUDO_UID=1000 bash "$FIREWALL_SH" --print-proxy-port-acl 2>&1)" || rc=$?
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "not accepted through sudo"; then
+	ok "--print-proxy-port-acl is refused when invoked through sudo"
+else
+	ng "--print-proxy-port-acl is refused when invoked through sudo (rc=$rc)"
+fi
+
+# With no bundle selected, the anchor comes from allowDomains. A port entry or
+# an address listed first must not become it.
+ANCHOR_FROM_CFG="$(
+	read_config_for_anchor() {
+		printf '%s' '{"version":2,"allowDomains":["203.0.113.5","db.example.com:5432","anchor.example.org"]}' >"$TMPDIR_TEST/firewall.json"
+		CONFIG_FILE="$TMPDIR_TEST/firewall.json"
+		read_config >/dev/null 2>&1
+		anchor_domain
+	}
+	read_config_for_anchor
+)"
+if [ "$ANCHOR_FROM_CFG" = "anchor.example.org" ]; then
+	ok "the anchor never comes from an entry that carries a port or is IPv4"
+else
+	ng "the anchor never comes from an entry that carries a port or is IPv4 (got '$ANCHOR_FROM_CFG')"
+fi
+
 # --- anchor domain -----------------------------------------------------------
 #
 # The liveness check used to be "api.anthropic.com must resolve", which stopped

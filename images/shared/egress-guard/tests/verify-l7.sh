@@ -618,6 +618,133 @@ EOF
 	docker network rm "${PROJECT}_v6-test-net" >/dev/null 2>&1 || true
 }
 
+# 組ごとの許可 (ポート付きの値と IPv4) を、このリポジトリのソースから
+# ビルドした egress-proxy で確かめる。compose が pin した版ではなくソースから
+# 焼くのは、このソースの squid.conf / egress-proxy-bake を対象にするため。
+# 宛先に届くかどうかは見ない。この検証で外へ出られる宛先は限られている
+# ので、ACL を通ったこと (TCP_DENIED/403 で拒否されなかったこと) を
+# access log で判定する。
+port_log_status() { # <container> <method> <target> -> 最後に一致した行のステータス
+	docker exec "$1" cat /var/log/squid/access.log 2>/dev/null |
+		awk -v m="$2" -v u="$3" '$7 == m && $8 == u { s = $4 } END { print s }'
+}
+
+check_port_pairs() {
+	echo "== ポート付きの値と IPv4 の許可が組ごとに効くか (ソースからビルドした egress-proxy) =="
+	local name="${PROJECT}-port-proxy"
+	local base_image="egress-guard-verify-l7-port-base"
+	local image="egress-guard-verify-l7-port"
+	local tmp_ctx
+	tmp_ctx="$(mktemp -d)"
+	# 自分の return で一度だけ発火させて解除する。理由は check_acl_needs_rebuild
+	# の同じ形の trap を参照。
+	trap 'docker rm -f "$name" >/dev/null 2>&1; docker rmi "$image" "$base_image" >/dev/null 2>&1; rm -rf "$tmp_ctx"; trap - RETURN' RETURN
+
+	if ! docker build -q -t "$base_image" \
+		--build-context "egress-guard=$REPO_ROOT/images/shared/egress-guard" \
+		"$REPO_ROOT/images/egress-proxy" >/dev/null 2>&1; then
+		ng "ソースから egress-proxy をビルドできなかった"
+		return
+	fi
+
+	cat >"$tmp_ctx/firewall.json" <<'JSON'
+{
+	"version": 2,
+	"allowDomains": [
+		"db.example.org:5432",
+		".example.net:5432-5440",
+		"203.0.113.5:22",
+		"198.51.100.7"
+	]
+}
+JSON
+	# private 帯は検査が受け付けないので、焼いた後に手で足す。組の許可があっても
+	# deny to_private が先に効くことを見るため。
+	cat >"$tmp_ctx/Dockerfile" <<DOCKERFILE
+FROM $base_image
+COPY firewall.json /firewall.json
+RUN egress-proxy-bake /firewall.json \\
+    && printf 'acl pz dst 10.0.0.5\nhttp_access allow pz\n' >>/etc/squid/port-acl.conf
+DOCKERFILE
+	if ! docker build -q -t "$image" "$tmp_ctx" >/dev/null 2>&1; then
+		ng "組の許可を焼き込んだ egress-proxy をビルドできなかった"
+		return
+	fi
+
+	if ! docker run -d --name "$name" --network "${PROJECT}_internal" \
+		--cap-drop ALL --security-opt no-new-privileges:true --read-only \
+		--tmpfs /var/spool/squid:uid=13,gid=13 \
+		--tmpfs /var/log/squid:uid=13,gid=13 \
+		--tmpfs /run:uid=13,gid=13 "$image" >/dev/null 2>&1; then
+		ng "組の許可を焼き込んだ egress-proxy を起動できなかった"
+		return
+	fi
+
+	local tries=0 rc=1
+	while [ "$tries" -lt 15 ]; do
+		probe_curl -sS -o /dev/null --max-time 2 "http://$name:3128/" >/dev/null 2>&1
+		rc=$?
+		[ "$rc" -eq 2 ] && break
+		[ "$rc" -eq 0 ] && break
+		tries=$((tries + 1))
+		sleep 1
+	done
+	if [ "$rc" -eq 2 ]; then
+		skip "組ごとの許可" "internal network 上の使い捨てコンテナで curl を実行できなかった"
+		return
+	fi
+
+	local case_ expect method target url status
+	# <期待> <メソッド> <ログ上の宛先>
+	for case_ in \
+		"allow CONNECT db.example.org:5432" \
+		"allow GET http://db.example.org:5432/" \
+		"allow CONNECT a.example.net:5435" \
+		"allow CONNECT 203.0.113.5:22" \
+		"allow CONNECT 198.51.100.7:443" \
+		"allow GET http://198.51.100.7/" \
+		"deny CONNECT db.example.org:443" \
+		"deny CONNECT db.example.org:5433" \
+		"deny CONNECT other.example.org:5432" \
+		"deny CONNECT a.example.net:5441" \
+		"deny CONNECT 203.0.113.5:23" \
+		"deny CONNECT 198.51.100.7:80" \
+		"deny GET http://198.51.100.7:443/" \
+		"deny CONNECT 10.0.0.5:22" \
+		"deny CONNECT api.github.com:5432"; do
+		read -r expect method target <<<"$case_"
+		if [ "$method" = "CONNECT" ]; then
+			url="https://$target/"
+		else
+			url="$target"
+		fi
+		probe_curl -sS -o /dev/null --max-time 4 -x "http://$name:3128" "$url" >/dev/null 2>&1
+		if [ "$?" -eq 2 ]; then
+			skip "$method $target" "curl を実行できなかった"
+			continue
+		fi
+		# 名前を宛先にした依頼は squid の名前解決待ちでログが遅れうるため、
+		# 行が現れるまで数秒再試行する。
+		status=""
+		local wait_log=0
+		while [ "$wait_log" -lt 8 ]; do
+			status="$(port_log_status "$name" "$method" "$target")"
+			[ -n "$status" ] && break
+			wait_log=$((wait_log + 1))
+			sleep 1
+		done
+		if [ -z "$status" ]; then
+			ng "$method $target が proxy のログに残っていない"
+		elif [ "$expect" = "allow" ] && [ "$status" != "TCP_DENIED/403" ]; then
+			ok "$method $target は ACL を通る ($status)"
+		elif [ "$expect" = "deny" ] && [ "$status" = "TCP_DENIED/403" ]; then
+			ok "$method $target は拒否される ($status)"
+		else
+			ng "$method $target は $expect のはずが $status だった"
+		fi
+	done
+}
+
 main() {
 	require_docker
 
@@ -660,6 +787,7 @@ main() {
 	check_leading_dot_domains
 	check_denied_domain
 	check_ptr_spoof
+	check_port_pairs
 	check_manager_denied
 	check_direct_bypass_blocked
 	check_proxy_stop_breaks_egress

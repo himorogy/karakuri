@@ -59,7 +59,9 @@
 - version 2 の `allowDomains` は先頭ドットの値を受理し、それは「そのドメイン自身とすべてのサブドメイン」を意味する。`*` を含む値は version にかかわらず拒否し、メッセージは代わりに書くべき先頭ドットの形を含む（テスト: "a leading dot domain is accepted in version 2" / "the wildcard rejection points at the leading dot form"）
 - `layer` に `l3` を選んだ設定に先頭ドットの値が含まれていれば拒否する。L3 はサブドメインを列挙できず、受理すれば apex だけが通ってサブドメインは黙って落ちるため（テスト: "a leading dot domain is refused under L3"）
 - `--print-proxy-acl` の出力は 1 行 1 ドメインのプレーンテキストで、profile 由来と `allowDomains` をマージ・ソート・重複除去し、包含関係にある行は広いほうだけを残す。ネットワークにも netfilter にも触れる外部コマンドを起動しない（テスト: "the proxy ACL subsumes narrower entries" / "the proxy ACL runs no network or netfilter command"）
-- `allowDomains` に受理されるのは ASCII のホスト構文だけで、空文字・空白・シェルメタ文字・コマンド置換・改行・連続ドット・先頭や末尾のハイフン・単一ラベル・IP リテラルはいずれも拒否する
+- `allowDomains` に受理される名前は ASCII のホスト構文だけで、空文字・空白・シェルメタ文字・コマンド置換・改行・連続ドット・先頭や末尾のハイフン・単一ラベルはいずれも拒否する。IP リテラルは、version 2 の IPv4 の単一アドレス（次の行）を除いて拒否する
+- version 2 の `allowDomains` は、ポートを付けた値（`名前:ポート`・`名前:下限-上限`）と IPv4 の単一アドレス（ポートの有無を問わない）を受理する。private 帯の IPv4・IPv6・CIDR・`0`・65535 超・先頭が `0` のポート・下限が上限より大きい範囲は拒否する。`layer` が `l3` の設定と version 1 の設定では、ポートを付けた値と IPv4 を拒否する（テスト: "version 2 accepts 'db.example.com:5432'" / "version 2 rejects '10.0.0.5' and names it" / "layer l3 rejects 'db.example.com:5432'" / "version 1 rejects '203.0.113.5'"）
+- `--print-proxy-port-acl` は、ポートを付けた値と IPv4 を 1 行 1 組で `<name|ip> <値> <ポート|範囲|default>` の形で出し、`--print-proxy-acl` はそれらを出さない。どちらもネットワークにも netfilter にも触れない（テスト: "--print-proxy-port-acl lists each pair once, sorted" / "--print-proxy-acl leaves out the entries that carry a port or are IPv4" / "--print-proxy-port-acl runs no network or netfilter command"）
 - `allowCidrs` は全経路・RFC1918・loopback・link-local・CGNAT を拒否し、**それらを内包する上位ネットも同じく拒否する**。prefix の欠落、範囲外の prefix、範囲外のオクテット、ゼロ埋め八進、規則の断片を追記した文字列も拒否する
 - `allowHostPorts` と `sshdPort` は 1〜65535 の十進整数のみ受理する。`0` は「無効」の綴りではないので拒否する（テスト: "config rejected: sshdPort 0"）
 - `sshdPort` の省略と `null` は「inbound port を一切開かない」という方針そのものであり、どちらも受理される
@@ -462,6 +464,7 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 
 - `egress-proxy-bake` は、設定が `--check-config` を通らないとき非ゼロで終わり、ACL を書かない（テスト: "壊れた設定では非ゼロで終わり ACL を作らない"）
 - `egress-proxy-bake` が書く ACL は、同じ設定に対する `init-project-firewall.sh --print-proxy-acl` の出力と一致する。`mode` が `audit` のときだけ、allowlist 外の宛先を通す（テスト: "ACL は --print-proxy-acl の出力と一致する" / "audit では allowlist 外を通す設定になる" / "enforce では拒否のまま"）
+- `egress-proxy-bake` が書く組ごとの許可は、同じ設定に対する `--print-proxy-port-acl` の出力に対応し、組が無い設定では何も許可を足さない（テスト: "port-acl.conf は --print-proxy-port-acl の出力に対応する" / "組が無い設定では port-acl.conf が空になる"）
 
 ### 26. `host-tools/tests/proxy-log.test.sh` — `host-tools/proxy-log-setup.sh` と `host-tools/proxy-log/`
 
@@ -603,6 +606,12 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 起源: `0071-base-major-tag-check`
 
 - runtime-base / devcontainer-base のリリースタグの push で、土台が前のリリースから変わったのにイメージの major が上がっていなければ、イメージを GHCR へ push せずにワークフローが失敗する
+
+### L-a — `未検証の約束 (テスト困難: 稼働中の egress-proxy が要り、pnpm test からは走らせられない。verify-l7.sh で常設化し、検収で走らせる)`
+
+起源: `0074-allow-domains-port-and-ip`
+
+- L7 の proxy は、ポートを付けた値についてはそのポート（範囲）だけを CONNECT と平文 HTTP の両方で通し、同じ名前の 443 と 80 は開かない。ポートを省略した IPv4 は、名前と同じく 443 への CONNECT と 80 の平文 HTTP を通す。private 帯へ向かう依頼は、組の許可があっても通さない
 
 ## 境界宣言
 
