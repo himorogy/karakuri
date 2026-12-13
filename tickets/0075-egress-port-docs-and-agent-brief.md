@@ -153,7 +153,7 @@ verify:
 
 ### 新たに宣言する保証
 
-- runtime-base イメージは `/usr/share/doc/egress-guard/agent-brief.md` に、ビルド元コミットの `images/shared/egress-guard/docs/agent-brief.md` と同一の内容を、実行可能でない形で置く。runtime-base を土台にしたコンテナのエージェントは、このパスで allowlist の変更手順を読める（台帳の末尾に節を新設する。`未検証の約束 (テスト困難: イメージのビルドが要り pnpm test からは走らせられない。runtime-base-verify ワークフローの verify-docker.sh が PR とタグごとに確かめる)`）
+- runtime-base イメージは `/usr/share/doc/egress-guard/agent-brief.md` に、ビルド元コミットの `images/shared/egress-guard/docs/agent-brief.md` と同一の内容を、実行可能でない形で置く（台帳の末尾に節を新設する。`未検証の約束 (テスト困難: イメージのビルドが要り pnpm test からは走らせられない。runtime-base-verify ワークフローの verify-docker.sh が PR とタグごとに確かめる)`）
 
 ### 維持する保証
 
