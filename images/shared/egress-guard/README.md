@@ -18,6 +18,38 @@ allowlist に載っていない宛先への外向き通信を遮断し、DNS を
 | [`docs/archive/egress-guard-verification-record.md`](../../../docs/archive/egress-guard-verification-record.md) | 受け入れ検証の記録（カバレッジ・見逃した欠陥・手順）                                            | 何がどこまで確かめられているか知りたい      |
 | [`docs/archive/egress-guard-web-search-fetch.md`](../../../docs/archive/egress-guard-web-search-fetch.md)       | 参考: Claude Code の WebSearch / WebFetch と egress の関係（本パッケージの仕様ではありません） | Web 取得が通らない              |
 
+既定の `layer: "l7"` の構成を図にすると次のとおりです。dev は internal ネットワークにだけ乗り、外へ出る経路は egress-proxy の判定点 1 つだけです。
+
+```mermaid
+flowchart LR
+  subgraph devc["dev コンテナ（internal ネットワークだけに乗る）"]
+    cli["curl・npm など<br/>HTTPS_PROXY を読むクライアント"]
+    psql["psql"] -- "TCP" --> socat["socat（任意）<br/>127.0.0.1:5432"]
+    agent["エージェントが書いたコード<br/>nc / python / node"]
+  end
+  subgraph proxyc["egress-proxy コンテナ（internal と outward の両方に乗る）"]
+    squid["squid :3128<br/>唯一の判定点・名前解決もここ"]
+  end
+  subgraph net["インターネット"]
+    gh["api.github.com:443"]
+    deb["deb.debian.org:80"]
+    pg["db.example.com:5432"]
+    other["一覧にない宛先・ポート"]
+  end
+  fw["firewall.json"]
+
+  cli -- "CONNECT host:443<br/>GET http://host/" --> squid
+  socat -- "CONNECT db.example.com:5432" --> squid
+  agent -- "CONNECT 任意:任意" --> squid
+  squid -- "許可" --> gh
+  squid -- "許可" --> deb
+  squid -- "許可" --> pg
+  squid -. "拒否" .-x other
+  devc -. "直接の経路なし<br/>外部名の DNS も引けない" .-x net
+  fw -- "proxy イメージのビルド時に焼き込む<br/>（egress-proxy-bake）" --> squid
+  fw -. "dev 側も同じファイルを読む" .-> devc
+```
+
 
 ---
 
@@ -326,6 +358,27 @@ services:
         RUN egress-proxy-bake /firewall.json
 ```
 
+`CONNECT` が 1 往復する間の動きは次のとおりです。
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as dev のクライアント
+  participant S as egress-proxy（squid）
+  participant D as 宛先 api.github.com
+  C->>S: TCP 接続（egress-proxy:3128）
+  C->>S: CONNECT api.github.com:443
+  Note over S: http_access を上から評価<br/>名前解決もここで行う
+  S->>D: 自分で解決した IP へ TCP 接続
+  S-->>C: 200 Connection established
+  rect rgba(0, 168, 107, 0.12)
+    C->>D: TLS（SNI・暗号文）
+    D->>C: TLS（暗号文）
+    Note over S: 中身は読まずにバイトを中継するだけ
+  end
+  Note over S: 切断時に access.log へ 1 行
+```
+
 焼いてあるもの・タグ体系・リリース手順は [`images/egress-proxy/README.md`](../../egress-proxy/README.md) を参照してください。
 完全な compose の書き方は `images/devcontainer-base/examples/docker-compose.yaml` の `egress-proxy` service を参照してください。
 `dev` 側に足すのは次の3つです。
@@ -491,17 +544,18 @@ sudoers の設定上、**エージェント自身も再適用できます。** �
 **遮断に当たったエージェントは、それをネットワーク障害と診断して迂回を試みます。** allowlist に無い宛先への通信が落ちるのは設計どおりですが、その前提を渡していないエージェントには区別がつきません。想定される振る舞いは、リポジトリ側の `firewall.json` を書き換えて「直した」と報告する（[反映には再ビルドが要ります](#firewalljson)）、別のミラーや CDN を探して回る、といったものです。
 
 これを避けるには、下記をエージェントの指示書に貼ってください。
+最後の行が指す `/usr/share/doc/egress-guard/agent-brief.md` は、runtime-base イメージに焼かれています。runtime-base を使わない構成にはこのファイルが無いので、`docs/agent-brief.md` を自分で同じパスへ置いてください。
 
 ```markdown
 ## Network egress is restricted
 
-This container runs behind an allowlist-based egress firewall (`@himorogy/egress-guard`). A blocked connection is by design, not a fault.
+This container runs behind an allowlist-based egress firewall. A blocked connection is by design, not a fault.
 
 - Do not look for a mirror, proxy, tunnel, or any other way around it.
 - What is allowed: `init-project-firewall.sh --print-allowlist`
 - An allowed host that starts failing means stale addresses (resolved at startup; CDNs move). Re-apply once: `sudo init-project-firewall.sh` — it only re-resolves, so do not retry it.
 - Editing `.devcontainer/firewall.json` does nothing until the image is rebuilt. Never report a blocked host as fixed because you edited it.
-- Anything else: stop and ask a human. Before changing the allowlist, read `images/shared/egress-guard/docs/agent-brief.md` in the karakuri repository.
+- Anything else: stop and ask a human. Before changing the allowlist, read `/usr/share/doc/egress-guard/agent-brief.md`.
 ```
 
 **5 行のうち 1 行を再適用に使っているのは、これがエージェントに自力で直せる唯一の失敗だからです。** allowlist は起動時に解決した IP の集合なので、長い作業の途中で CDN のアドレスが動くと、許可してあるはずのホストに落ちます。**「once」と「do not retry」は意図的です。** 効かないなら人間の操作が要る状況であり、繰り返させても意味がありません。
@@ -616,19 +670,69 @@ allowlist は**起動時に解決した IP の集合**です。**その起動の
 
 仕様上の位置づけは [`docs/archive/egress-guard-spec.md`](../../../docs/archive/egress-guard-spec.md) §9.7。**構造的な解決は同 §10.1（L7 proxy 移行）です。** 名前で判定する層に移せば、アドレスがどれだけ動いても関係がなくなります。
 
-## L7 で通るポートは 443 番と 80 番だけです
+## L7 で通るポートは、既定では 443 番と 80 番だけです
 
-`layer: "l7"`（既定）で外へ出られるのは、**443 番への `CONNECT` と、80 番の平文 HTTP だけです。** `images/egress-proxy/squid.conf` の `SSL_ports` / `HTTP_ports` と、それを許可する `http_access allow` の2行がこの2つしか開けていません。
+`layer: "l7"`（既定）で、ポートの無い `allowDomains` の値が開けるのは、**443 番への `CONNECT` と、80 番の平文 HTTP だけです。** それ以外のポート（Postgres の 5432 番など）へは、`allowDomains` の値にポートを付けて書けば出られます。
 
-Postgres の 5432 番のような、それ以外のポートへの接続は、`allowDomains` に宛先を書いても proxy が拒否します。**`allowHostPorts` はホスト網への L3 の許可であり、外部の宛先には効きません。**
+```
+"nodejs.org"               443 への CONNECT と 80 の平文 HTTP
+".example.com"             同上。サブドメインを含む
+"203.0.113.5"              同上。IPv4 も名前と同じ規則
+"db.example.com:5432"      5432 だけ。CONNECT と平文 HTTP の両方
+".example.com:8080"        サブドメインを含めて 8080 だけ
+"203.0.113.5:22"           その IPv4 の 22 だけ
+"db.example.com:5432-5440" 範囲。両端を含む
+```
 
-**回避策: 同じ相手に HTTP(S) で話す経路があれば、それを使ってください。** DB なら HTTP 経由で接続するドライバなどです。
+```json
+{
+	"version": 2,
+	"allowDomains": [
+		"db.example.com:5432",
+		".example.com:8080",
+		"203.0.113.5:22",
+		"db.example.com:5432-5440"
+	]
+}
+```
+
+次の値は拒否されます。
+
+- private 帯の IPv4、IPv6、CIDR
+- ポートの `0`、65535 超、先頭が `0` の数、下限が上限より大きい範囲
+- `layer: "l3"` と `version` が 1 の設定での、ポート付きの値と IPv4
+
+`allowHostPorts` はホスト網への L3 の許可であり、外部の宛先には効きません。
+
+**ポートを付けた値を 1 件許可することは、そのホストを 443 番で許可するのと同じ信頼を与えます。** proxy はトンネルの中身を検査しません。多数の利用者が 1 つの入口を共有し、入口がトンネルの中の情報（SNI など）で振り分けるサービスでは、許可した名前から入口の利用者全体へ届くことがあります。先頭ドットは、この範囲を名前でさらに広げます。
+
+**proxy は無通信のトンネルを 15 分で切ります**（squid の `read_timeout` の既定値）。プールに寝かせた DB 接続は切れるので、再接続する前提で使ってください。この値は全体に効き、443 番にも及ぶので変えていません。
+
+**`mode: "audit"` は、ポートの指定の有無にかかわらず、allowlist 外の宛先を全ポート通します。**
 
 ## proxy の環境変数を読まないクライアントの通信は、外へ出られません
 
 dev には proxy 以外に外へ出る経路がないので、`HTTPS_PROXY` などを見ずに直接つなぐクライアントの通信は止まります。ssh の場合は [L7 sidecar を用意する](#l7-sidecar-を用意する)に書いたとおりです。
 
-例は `wrangler dev` です。**Worker（workerd）の `fetch()` は proxy の環境変数を読みません。** wrangler の proxy の設定が効くのは wrangler 自身の通信だけです。wrangler 4.173.1 / miniflare 5.20261208.1 で、proxy の環境変数を設定しても Worker の `fetch()` が名前解決で失敗することを確かめました（2026-12-13）。上流では対応しない扱いで閉じられています。
+### psql など DB クライアントは、ローカルの中継を挟む
+
+dev の中でローカルに待ち受け、proxy への `CONNECT` に包み直す中継を、必要なときに起こします。中継は任意で、イメージには入っていません。
+
+```sh
+socat TCP-LISTEN:5432,bind=127.0.0.1,fork,reuseaddr \
+      PROXY:egress-proxy:db.example.com:5432,proxyport=3128
+psql "host=db.example.com hostaddr=127.0.0.1 port=5432 sslmode=verify-full ..."
+```
+
+libpq は `host` を TLS の SNI と証明書の照合に使い、`hostaddr` を接続先に使います。そのため、中継を挟んでも証明書の検証は元のホスト名で行われます。
+
+**中継は判定点ではありません。** エージェントは proxy へ自分で `CONNECT` を送れるので、中継の有無で外へ出られる範囲は変わりません。許可を決めるのは `allowDomains` だけです。
+
+この devcontainer に socat が無く、上の書式は実機で確かめていません（未確認）。socat の書式は版で変わりうるので、使う版で確かめてください。
+
+### `wrangler dev` の Worker
+
+**Worker（workerd）の `fetch()` は proxy の環境変数を読みません。** wrangler の proxy の設定が効くのは wrangler 自身の通信だけです。wrangler 4.173.1 / miniflare 5.20261208.1 で、proxy の環境変数を設定しても Worker の `fetch()` が名前解決で失敗することを確かめました（2026-12-13）。上流では対応しない扱いで閉じられています。
 
 **回避策: wrangler の `unstable_startWorker` に `dev.outboundService` を渡してください。** Worker の外向き通信を Node 側の関数で受け、Node の `fetch` に中継します。`NODE_USE_ENV_PROXY=1` を設定した Node の `fetch` は proxy を通ります。
 

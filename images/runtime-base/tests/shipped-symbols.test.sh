@@ -164,6 +164,14 @@ check "templates/ と host-tools/ がコピー先で解決できない設計文�
 GUARD_README="$GUARD_DIR/README.md"
 require_files "$GUARD_README"
 
+# agent-brief は runtime-base イメージへ焼かれ、コンテナの中で単独で読まれる。
+# このリポジトリの docs/ へのパスは受け取った側で解決できない。
+AGENT_BRIEF="$IMG_DIR/../shared/egress-guard/docs/agent-brief.md"
+require_files "$AGENT_BRIEF"
+
+check "agent-brief に設計文書内でしか通じない記号が無い" scan_strict "$AGENT_BRIEF"
+check "agent-brief が受け取った側で解決できない設計文書のパスを持たない" scan_design_doc "$AGENT_BRIEF"
+
 check "env-guard の README に設計文書内でしか通じない記号が無い" scan_strict "$GUARD_README"
 check "env-guard の README が受け取った側で解決できない設計文書のパスを持たない" \
 	scan_design_doc "$GUARD_README"

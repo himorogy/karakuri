@@ -1,6 +1,6 @@
 # egress-proxy
 
-`@himorogy/egress-guard` の `layer: "l7"`（既定）が使う L7 proxy sidecar の、GHCR で配布する prebuilt image。
+`images/shared/egress-guard` の `layer: "l7"`（既定）が使う L7 proxy sidecar の、GHCR で配布する prebuilt image。
 
 ```
 ghcr.io/himorogy/egress-proxy:1
