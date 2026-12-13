@@ -186,6 +186,9 @@ COPY --from=egress-guard scripts/init-project-firewall.sh /usr/local/bin/init-pr
 RUN chown root:root /usr/local/bin/init-project-firewall.sh \
     && chmod 755 /usr/local/bin/init-project-firewall.sh
 
+# --chmod は COPY が暗黙に作る親ディレクトリにも掛かり、644 では node が
+# たどれない。ディレクトリは先に 755 で作る。
+RUN install -d -m 755 -o root -g root /usr/share/doc/egress-guard
 COPY --from=egress-guard --chown=root:root --chmod=644 docs/agent-brief.md /usr/share/doc/egress-guard/agent-brief.md
 
 # sudoers 末尾の "" は「引数を取らない実行のみ許可」の意。実効設定を
