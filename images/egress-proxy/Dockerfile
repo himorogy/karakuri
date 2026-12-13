@@ -40,19 +40,20 @@ COPY --from=egress-guard templates/firewall.json templates/firewall.audit.json t
 COPY squid.conf /etc/squid/squid.conf
 COPY bin/egress-proxy-bake /usr/local/bin/egress-proxy-bake
 
-# allowed-domains.txt starts empty; egress-proxy-bake overwrites it (and
-# possibly squid.conf) in the consuming image's own build. Both are
-# proxy:proxy so that a `RUN egress-proxy-bake` placed after `USER proxy` in
-# the consumer's Dockerfile can write them without needing write access to
-# /etc/squid itself (egress-proxy-bake replaces file contents in place
-# rather than renaming, precisely so this ownership is enough).
+# allowed-domains.txt and port-acl.conf start empty; egress-proxy-bake
+# overwrites them (and possibly squid.conf) in the consuming image's own
+# build. All three are proxy:proxy so that a `RUN egress-proxy-bake` placed
+# after `USER proxy` in the consumer's Dockerfile can write them without
+# needing write access to /etc/squid itself (egress-proxy-bake replaces
+# file contents in place rather than renaming, precisely so this ownership
+# is enough).
 RUN chown root:root /usr/local/bin/init-project-firewall.sh \
     && chmod 755 /usr/local/bin/init-project-firewall.sh \
     && chown root:root /usr/share/egress-guard/templates/*.json \
     && chmod 644 /usr/share/egress-guard/templates/*.json \
     && chmod 755 /usr/local/bin/egress-proxy-bake \
-    && touch /etc/squid/allowed-domains.txt \
-    && chown proxy:proxy /etc/squid/allowed-domains.txt /etc/squid/squid.conf
+    && touch /etc/squid/allowed-domains.txt /etc/squid/port-acl.conf \
+    && chown proxy:proxy /etc/squid/allowed-domains.txt /etc/squid/port-acl.conf /etc/squid/squid.conf
 
 EXPOSE 3128
 
