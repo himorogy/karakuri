@@ -6,7 +6,7 @@
 # イメージへ焼き込み、実行中のコンテナに ACL を差し替える経路を持たせない
 # (docs/guarantees.md B-b)。
 #
-# 出力先の2ファイル (allowed-domains.txt / squid.conf) はこのイメージの
+# 出力先の3ファイル (allowed-domains.txt / port-acl.conf / squid.conf) はこのイメージの
 # Dockerfile で proxy:proxy 所有にしてある。呼び出し元は USER proxy のまま
 # ここへ来る (base イメージが USER proxy で終わっているため) ので、
 # ディレクトリの書き込み権限に頼らず、既存ファイルの中身を丸ごと
@@ -16,6 +16,7 @@ set -eu
 
 SQUID_DIR="${EGRESS_PROXY_SQUID_DIR:-/etc/squid}"
 ALLOWED_DOMAINS_FILE="$SQUID_DIR/allowed-domains.txt"
+PORT_ACL_FILE="$SQUID_DIR/port-acl.conf"
 SQUID_CONF_FILE="$SQUID_DIR/squid.conf"
 
 usage() {
@@ -43,6 +44,42 @@ trap 'rm -f "$tmp_acl"' EXIT
 
 init-project-firewall.sh --print-proxy-acl --config "$FIREWALL_JSON" >"$tmp_acl"
 cat "$tmp_acl" >"$ALLOWED_DOMAINS_FILE"
+
+# --print-proxy-port-acl の出力から組ごとの許可を作る。ACL と同じく
+# 書き切ってから置き換える。squid.conf の include がこのファイルを読む。
+tmp_pairs="$(mktemp)"
+tmp_port_acl="$(mktemp)"
+trap 'rm -f "$tmp_acl" "$tmp_pairs" "$tmp_port_acl"' EXIT
+
+init-project-firewall.sh --print-proxy-port-acl --config "$FIREWALL_JSON" >"$tmp_pairs"
+
+n=0
+while read -r kind value spec; do
+	n=$((n + 1))
+	if [ "$kind" = "name" ]; then
+		{
+			printf '# name %s %s\n' "$value" "$spec"
+			printf 'acl pa%s dstdomain -n %s\n' "$n" "$value"
+			printf 'acl pa%s_port port %s\n' "$n" "$spec"
+			printf 'http_access allow pa%s pa%s_port\n\n' "$n" "$n"
+		} >>"$tmp_port_acl"
+	elif [ "$spec" = "default" ]; then
+		{
+			printf '# ip %s default\n' "$value"
+			printf 'acl pa%s dst %s\n' "$n" "$value"
+			printf 'http_access allow CONNECT pa%s SSL_ports\n' "$n"
+			printf 'http_access allow !CONNECT pa%s HTTP_ports\n\n' "$n"
+		} >>"$tmp_port_acl"
+	else
+		{
+			printf '# ip %s %s\n' "$value" "$spec"
+			printf 'acl pa%s dst %s\n' "$n" "$value"
+			printf 'acl pa%s_port port %s\n' "$n" "$spec"
+			printf 'http_access allow pa%s pa%s_port\n\n' "$n" "$n"
+		} >>"$tmp_port_acl"
+	fi
+done <"$tmp_pairs"
+cat "$tmp_port_acl" >"$PORT_ACL_FILE"
 
 MODE="$(jq -r '.mode // "enforce"' "$FIREWALL_JSON")"
 

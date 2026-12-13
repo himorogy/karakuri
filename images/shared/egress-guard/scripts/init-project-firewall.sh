@@ -351,6 +351,10 @@ declare -a PROFILE_BUNDLES=()
 declare -a PROFILE_DOMAINS=()
 
 declare -a CFG_DOMAINS=()
+# allowDomains values that carry a port or are an IPv4 address (version 2, l7
+# only), kept apart from CFG_DOMAINS so no name-only consumer sees them.
+declare -a CFG_PORT_RAW=()
+declare -a CFG_PORT_PAIRS=()
 declare -a CFG_CIDRS=()
 declare -a CFG_HOST_PORTS=()
 # Empty means no listening sshd, which is the default and what an omitted
@@ -553,6 +557,43 @@ validate_cidr() {
 validate_port() {
 	[[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] || return 1
 	[ "$1" -le 65535 ]
+}
+
+# validate_port refuses a leading zero on purpose: bash arithmetic would read
+# 05432 as octal, so the check and everything after it could disagree on the
+# number.
+parse_port_entry() {
+	local entry="$1" host port lo hi kind spec
+	local colons="${entry//[^:]/}"
+	[ "${#colons}" -le 1 ] ||
+		die "rejected allowDomains entry: $entry - IPv6 addresses are not supported"
+	if [ "${#colons}" -eq 1 ]; then
+		host="${entry%%:*}"
+		port="${entry#*:}"
+		if [[ "$port" == *-* ]]; then
+			lo="${port%%-*}"
+			hi="${port#*-}"
+			{ validate_port "$lo" && validate_port "$hi" && [ "$lo" -le "$hi" ]; } ||
+				die "rejected allowDomains entry: $entry - the port range must be low-high, each 1-65535 without a leading zero, low not above high"
+		else
+			validate_port "$port" ||
+				die "rejected allowDomains entry: $entry - the port must be 1-65535 without a leading zero"
+		fi
+		spec="$port"
+	else
+		host="$entry"
+		spec="default"
+	fi
+	if is_ipv4 "$host"; then
+		is_forbidden_ipv4 "$host" &&
+			die "rejected allowDomains entry: $entry - a private, loopback, link-local or reserved address cannot be allowed; the proxy refuses it regardless"
+		kind="ip"
+	else
+		validate_domain_v2 "$host" || die "rejected allowDomains entry: $entry"
+		kind="name"
+	fi
+	CFG_PORT_RAW+=("$entry")
+	CFG_PORT_PAIRS+=("$kind $host $spec")
 }
 
 # --- base profile selection --------------------------------------------------
@@ -833,6 +874,14 @@ read_config() {
 			else
 				die "rejected allowDomains entry: $entry - wildcards are not supported. Write a leading dot instead: .example.com matches the domain and every subdomain beneath it. Run in audit mode and read ipset $SET_V4_AUDIT to find out which hosts you actually need."
 			fi
+		fi
+		if [[ "$entry" == *:* ]] || is_ipv4 "$entry"; then
+			[ "$version" = "2" ] ||
+				die "rejected allowDomains entry: $entry - a port or an IPv4 address is only accepted when version is 2"
+			[ "$LAYER" = "l7" ] ||
+				die "rejected allowDomains entry: $entry - a port or an IPv4 address cannot be honoured under the l3 layer. Use allowCidrs for an address, or select l7 (the default)."
+			parse_port_entry "$entry"
+			continue
 		fi
 		if [ "$version" = "2" ]; then
 			validate_domain_v2 "$entry" || die "rejected allowDomains entry: $entry"
@@ -1902,7 +1951,7 @@ print_allowlist() {
 	# The two sources are merged, sorted and deduplicated: which of them a domain
 	# came from is not something the reader can act on, and a project that also
 	# lists a bundle domain should not see it twice.
-	printf '%s\n' "${PROFILE_DOMAINS[@]:-}" "${CFG_DOMAINS[@]:-}" |
+	printf '%s\n' "${PROFILE_DOMAINS[@]:-}" "${CFG_DOMAINS[@]:-}" "${CFG_PORT_RAW[@]:-}" |
 		LC_ALL=C sort -u | print_list "domains"
 
 	# CIDRs and host ports keep the order they were written in. There is no
@@ -1992,11 +2041,20 @@ print_proxy_acl() {
 		LC_ALL=C sort -u
 }
 
+print_proxy_port_acl() {
+	local line
+	for line in "${CFG_PORT_PAIRS[@]:-}"; do
+		[ -n "$line" ] || continue
+		printf '%s\n' "$line"
+	done | LC_ALL=C sort -u
+}
+
 # --- entry point -------------------------------------------------------------
 
 usage() {
 	cat <<EOF
 Usage: $SCRIPT_NAME [--check-config] [--print-allowlist] [--print-proxy-acl]
+                                [--print-proxy-port-acl]
                                 [--config <path>] [--resolv-conf <path>]
 
   (no arguments)      apply the firewall policy (requires root). The policy is
@@ -2010,6 +2068,11 @@ Usage: $SCRIPT_NAME [--check-config] [--print-allowlist] [--print-proxy-acl]
   --print-proxy-acl   print the domain ACL a proxy sidecar would load, one
                       hostname per line, and exit. Resolves and fetches
                       nothing, same as --print-allowlist.
+  --print-proxy-port-acl
+                      print the allowances for values that carry a port and
+                      for IPv4 addresses, one "<name|ip> <value> <port|range|
+                      default>" line each, and exit. Resolves and fetches
+                      nothing.
   --config <path>     read this file instead of the fixed one. Combined with
                       --check-config this validates the copy in the repo before
                       an image rebuild installs it.
@@ -2031,7 +2094,7 @@ EOF
 }
 
 main() {
-	local check_only=0 print_only=0 print_acl_only=0 config_from_option=0
+	local check_only=0 print_only=0 print_acl_only=0 print_port_acl_only=0 config_from_option=0
 
 	# Belt and braces for the sudoers rule above: even if it is written without
 	# the empty argument list, the options stay out of reach of the unprivileged
@@ -2052,6 +2115,10 @@ main() {
 			;;
 		--print-proxy-acl)
 			print_acl_only=1
+			shift
+			;;
+		--print-proxy-port-acl)
+			print_port_acl_only=1
 			shift
 			;;
 		--config)
@@ -2109,6 +2176,13 @@ main() {
 		[ -z "$CONFIG_FILE" ] || [ -f "$CONFIG_FILE" ] || die "no such file: $CONFIG_FILE"
 		read_config >&2
 		print_proxy_acl
+		exit 0
+	fi
+
+	if [ "$print_port_acl_only" = "1" ]; then
+		[ -z "$CONFIG_FILE" ] || [ -f "$CONFIG_FILE" ] || die "no such file: $CONFIG_FILE"
+		read_config >&2
+		print_proxy_port_acl
 		exit 0
 	fi
 
