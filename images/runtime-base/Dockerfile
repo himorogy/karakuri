@@ -186,6 +186,8 @@ COPY --from=egress-guard scripts/init-project-firewall.sh /usr/local/bin/init-pr
 RUN chown root:root /usr/local/bin/init-project-firewall.sh \
     && chmod 755 /usr/local/bin/init-project-firewall.sh
 
+COPY --from=egress-guard --chown=root:root --chmod=644 docs/agent-brief.md /usr/share/doc/egress-guard/agent-brief.md
+
 # sudoers 末尾の "" は「引数を取らない実行のみ許可」の意。実効設定を
 # /etc/egress-guard に固定し探索を廃止した設計意図を、引数経由での設定差し替えを
 # 塞ぐことで sudoers 側でも担保する。この "" を落とすと防御が無効になる。

@@ -2590,6 +2590,16 @@ a4_executable_bits() {
 }
 assert A4 "prod-entrypoint.sh と pre-commit hook が実行可能" a4_executable_bits
 
+a37_agent_brief_baked() {
+	local src="$REPO_ROOT/images/shared/egress-guard/docs/agent-brief.md"
+	docker run --rm "$IMG" cat /usr/share/doc/egress-guard/agent-brief.md | cmp -s - "$src" &&
+		docker run --rm "$IMG" sh -c '
+			[ "$(stat -c %a:%U:%G /usr/share/doc/egress-guard/agent-brief.md)" = "644:root:root" ] &&
+			[ ! -x /usr/share/doc/egress-guard/agent-brief.md ]
+		'
+}
+assert A37 "/usr/share/doc/egress-guard/agent-brief.md がソースと同一の内容で、root 所有・実行可能でない" a37_agent_brief_baked
+
 a5_secrets_mode_tmpfs() {
 	# SC2016: 単引用符は意図的。$(...) はコンテナ内の sh に評価させる。
 	# shellcheck disable=SC2016

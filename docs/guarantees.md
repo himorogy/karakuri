@@ -613,6 +613,12 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 
 - L7 の proxy は、ポートを付けた値についてはそのポート（範囲）だけを CONNECT と平文 HTTP の両方で通し、同じ名前の 443 と 80 は開かない。ポートを省略した IPv4 は、名前と同じく 443 への CONNECT と 80 の平文 HTTP を通す。private 帯へ向かう依頼は、組の許可があっても通さない
 
+### M-a — `未検証の約束 (テスト困難: イメージのビルドが要り pnpm test からは走らせられない。runtime-base-verify ワークフローの verify-docker.sh が PR とタグごとに確かめる)`
+
+起源: `0075-egress-port-docs-and-agent-brief`
+
+- runtime-base イメージは `/usr/share/doc/egress-guard/agent-brief.md` に、ビルド元コミットの `images/shared/egress-guard/docs/agent-brief.md` と同一の内容を、実行可能でない形で置く
+
 ## 境界宣言
 
 ### 免責

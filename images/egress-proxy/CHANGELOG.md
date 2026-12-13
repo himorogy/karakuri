@@ -7,6 +7,12 @@ runtime-base を使わない利用者は、スクリプトと雛形を自分の�
 版を上げるときは、sidecar とそのコンテナの両方を同じ digest で建て直す必要がある。
 手順は [egress-guard の README](../shared/egress-guard/README.md#セットアップ) の「セットアップ」を参照。
 
+## egress-proxy-v1.2.0
+
+- **`allowDomains` の値にポートと IPv4 アドレスを書けるようにした。** `db.example.com:5432`、`.example.com:8080`、`203.0.113.5:22`、`db.example.com:5432-5440`（範囲は両端を含む）のように書くと、proxy がその組だけを CONNECT と平文 HTTP の両方で許可する。ポートの無い値は今までどおり 443 の CONNECT と 80 の平文 HTTP である。private 帯の IPv4、IPv6、CIDR、不正なポート、`layer: "l3"` と version 1 でのポート付きの値と IPv4 は設定の検証で拒否される。
+- **ポートを付けた許可の注意を README に書いた。** 許可は、そのホストを 443 で許可するのと同じ信頼を与える。proxy は無通信のトンネルを 15 分で切る。`mode: "audit"` はポートの指定に関わらず allowlist 外の宛先を全ポート通す。
+- **proxy の環境変数を読まないクライアント向けに、ローカルの中継の使い方を README に書いた。** 中継はイメージに入っておらず、判定点ではない。
+
 ## egress-proxy-v1.1.1
 
 - **egress-guard の npm への公開を終了した。** 最後に公開した版は 0.4.0 で、registry に残る版はそのまま取得できる。以後の入手経路はイメージだけで、runtime-base に焼かれているもの、または egress-proxy イメージの `/usr/local/bin/init-project-firewall.sh` と `/usr/share/egress-guard/templates/` を使う。

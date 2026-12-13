@@ -26,6 +26,7 @@ TARGET_DIRS=(
 	packages/env-guard/bin
 	packages/env-guard/hooks
 	images/shared/egress-guard/scripts
+	images/shared/egress-guard/docs
 	images/shared/egress-guard/templates
 	host-tools
 	images/runtime-base/templates/project
