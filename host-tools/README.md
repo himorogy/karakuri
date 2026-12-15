@@ -49,7 +49,10 @@ workspace の中に置くと、そこに常駐する LLM エージェントが�
 
 ### 初回インストール
 
-対象のホストは macOS と Windows(Git Bash / MSYS2) の 2 つで、Linux はホストとしては対象にしない。
+実測しているのは macOS と Windows(Git Bash / MSYS2)。Linux は未検証。
+既知の制限として、`karakuri-loopback` は macOS 以外では何もせずに終わるので、Linux では `/etc/hosts` の管理ブロックが書かれない。
+Linux で SSH 経路のホスト名を使うなら、`/etc/hosts` へ自分で書く。
+Windows で書かなくてよいのは、Git Bash の `/etc/hosts` が Windows の名前解決に使われないからで、Linux ではこの前提が成り立たない。
 clone と `.zshrc` への追記の手順は [`DEVCONTAINER.md`](../DEVCONTAINER.md) の「共通セットアップ」にある。
 
 タグは `host-tools-v*` の系列で、イメージのリリースタグ（`runtime-base-v*`）とはリンクしていない。
@@ -167,6 +170,10 @@ stdin が secret の搬送路なので、`docker compose run` の対話 TTY と�
 karakuri-prod-base acme/app <sha>   # 端末 1。前面で動かす
 karakuri-prod-shell app             # 端末 2
 ```
+
+**実測の範囲**
+ホスト側の安全性を実測したのは macOS だけで、Windows は未検証である（2026-08 に macOS 実機で確認）。
+実測した項目は、prod のコンテナが core dump を残さないこと、ホスト側の git hook が平文の `.env` の commit を拒みスキャナが無いときは fail-closed で止まること、コンテナを止めると `/run/secrets` の中身が消えること（tmpfs。dev のコンテナで確認）の3つである。
 
 **保証**
 [`tests/prod-run.test.sh`](./tests/prod-run.test.sh) と [`tests/karakuri.test.sh`](./tests/karakuri.test.sh)。

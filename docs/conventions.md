@@ -117,3 +117,28 @@ internal ネットワークだけに載ったコンテナでは、Docker 内蔵�
 
 この性質に依っている箇所: 雛形（`images/devcontainer-base/examples/docker-compose.yaml`）と
 karakuri 自身の compose、`verify-l7.sh` の DNS の検査（0051 が足す）、egress-guard の L7 の生存確認。
+
+**テストの fixture は system の git 設定から切り離す。** dev container は `/etc/gitconfig` に `core.hooksPath = /usr/local/share/git-hooks` を焼いており、`git init` しただけの repo もこれを継承する（2026-12-15 に `git config --system --get core.hooksPath` で確認）。
+切り離さないと、テストがコンテナ内では赤、CI では緑になる。
+既存の例は `images/runtime-base/tests/git-credential.test.sh` で、`GIT_CONFIG_SYSTEM` を fixture 側のファイルへ差し替えている。
+
+**dev container の gh の `gh pr checks` は `--json` を持たない**（gh 2.46.0、2026-12-15 に `unknown flag: --json` を確認）。
+判定は素の出力の2列目（`pass` / `pending` / `fail`）で読む。
+pending や失敗があると非ゼロで終わるので、exit code だけでは判定しない。
+
+**`.github/workflows/` に触れる変更を push するには、PAT に workflow の権限が要る。**
+無いと push が `remote rejected` になる。
+マージ側の関門（コードオーナーの承認）は `.github/CODEOWNERS` に書いてある。
+
+**dev container に docker は無いが、イメージの配線はホスト側の使い捨てコンテナで確かめられる。**
+`docker build -t <tag> images/devcontainer-base` の後に、`docker run --rm --tmpfs /run:uid=1000,gid=1000,mode=0755 <tag> bash -ic true` を打つ（zsh も同様）。
+rc への追記が実際に走るか、出力の順序が正しいかが1行で見える。
+dev container を作り直す必要は無い。
+
+## 台帳の行の書き方
+
+**台帳の行は、テストが確かめている範囲より広く言い切らない。**
+行の主張がテストの被覆より広いときは、確認できている範囲を行に明示して絞る（例: 「（`karakuri-prod-run` で確認）」「固定しているのは捕捉していることまで」）。
+
+文言を弱めて台帳を実装より弱くすることとは区別する。
+実装が台帳どおりでテストだけに穴があるときは、文言を変えずに候補層へ積む。
