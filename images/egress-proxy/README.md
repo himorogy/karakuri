@@ -72,8 +72,8 @@ services:
 ### 手順
 
 ```sh
-# images/egress-proxy/ と images/shared/egress-guard/ の変更を main にマージしたあと
-# 前回のタグからの変更を CHANGELOG.md に書いてから、タグを打つ
+# CHANGELOG.md の項目は、images/egress-proxy/ と images/shared/egress-guard/ を変えるチケットの中で足しておく
+# 見出しは次に打つタグ。変更を main にマージしたあと、タグを打つ
 git tag -a egress-proxy-v1.0.0 -m "egress-proxy 1.0.0"
 git push origin egress-proxy-v1.0.0
 ```
@@ -81,3 +81,4 @@ git push origin egress-proxy-v1.0.0
 タグ名は `egress-proxy-v<MAJOR>.<MINOR>.<PATCH>`。
 形式が違うとワークフローが検証で落ちる。
 試作は `workflow_dispatch` の `:edge` を使う。
+タグを打つときにまとめて書くと、項目を残さずにマージされた変更が記録から漏れる。
