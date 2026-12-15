@@ -753,38 +753,6 @@ _karakuri_compose_for() {
 	return 1
 }
 
-# _karakuri_compose_list — compose ファイルを 1 行 1 件で stdout に出す。
-# ディレクトリ運用なら中の全ファイル、単一ファイル運用ならその 1 枚。
-#
-# glob をそのまま展開せず find を使うのは、一致 0 件のときの挙動が bash と zsh で
-# 違うため。深さを 1 に切ってあるのは、あのディレクトリは git repo なので .git/ の
-# 中まで拾ってしまうから。
-_karakuri_compose_list() {
-	local mode
-	mode="$(_karakuri_compose_mode)" || return 1
-
-	if [ "$mode" = "file" ]; then
-		printf '%s\n' "$KARAKURI_PROD_COMPOSE"
-		return 0
-	fi
-
-	if [ ! -d "$KARAKURI_PROD_COMPOSE_DIR" ]; then
-		echo "karakuri: KARAKURI_PROD_COMPOSE_DIR points at '${KARAKURI_PROD_COMPOSE_DIR}', which is not a directory" >&2
-		return 1
-	fi
-
-	local found
-	found="$(find "$KARAKURI_PROD_COMPOSE_DIR" -maxdepth 1 -type f \
-		\( -name '*.yaml' -o -name '*.yml' \) 2>/dev/null | sort)"
-	if [ -z "$found" ]; then
-		echo "karakuri: KARAKURI_PROD_COMPOSE_DIR '${KARAKURI_PROD_COMPOSE_DIR}' holds no compose file (looked for *.yaml and *.yml directly under it). Add one named after the repository it belongs to" >&2
-		return 1
-	fi
-
-	printf '%s\n' "$found"
-	return 0
-}
-
 # --- prod -----------------------------------------------------------------------
 
 # _karakuri_prod_call <org/repo> <sha> <argv...> — prod-run.sh を呼ぶ。
