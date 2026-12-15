@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
 #
-# proxy-log-setup.sh — egress-proxy のアクセスログ書き出しジョブの
-# install / uninstall / run（macOS）
-#
 # 作法は host-tools/loopback-setup.sh に揃える（配置前の突き合わせ、
-# `launchctl bootout → bootstrap`、plist に KeepAlive を書かない）。
-# 違うのは特権の要否だけである。ジョブが叩くのは利用者の docker socket
-# なので root は要らず、LaunchDaemon ではなく LaunchAgent にし、sudo は
-# 一切使わない（これはシェルオプションの話ではないので
-# loopback-setup.sh の「シェルオプションについて」の注記はここには無い
-# ——sudo を経由する操作が無いので set -e で素直に止めてよい）。
+# `launchctl bootout → bootstrap`、plist に KeepAlive を書かない）。違うのは、
+# 特権が要らないこと（ジョブが叩くのは利用者の docker socket なので、LaunchDaemon
+# ではなく LaunchAgent にし、sudo は一切使わない）と、`--interval`、docker の実体の
+# 解決、plist のプレースホルダ置換を持つこと。
 
 set -euo pipefail
 
@@ -47,8 +42,7 @@ _die() {
 }
 
 # 対応 OS は macOS だけ。ジョブ本体が叩く docker Desktop の統合・launchd の
-# LaunchAgent はどちらも macOS 固有であり、他 OS 向けの等価な仕組みは持たない
-# （host-tools/loopback-setup.sh と同じ扱い）。
+# LaunchAgent はどちらも macOS 固有で、他 OS 向けの等価な仕組みは持たない。
 if [ "$(uname -s)" != "Darwin" ]; then
 	printf 'karakuri-proxy-log: macOS only, doing nothing. No files were placed and no job was scheduled.\n' >&2
 	exit 0
@@ -73,9 +67,9 @@ EOF
 	exit "${1:-1}"
 }
 
-# _check_plist_template <plist> — プレースホルダが両方とも入っているかを
-# 確かめる。無ければ、そのファイルが期待する plist ではない（配布物が壊れて
-# いる）ので、$HOME を埋め込めないまま配置してしまう前に止める。
+# _check_plist_template <plist> — プレースホルダが無ければ、そのファイルは期待する
+# plist ではない（配布物が壊れている）ので、$HOME を埋め込めないまま配置してしまう
+# 前に止める。
 _check_plist_template() {
 	local src="$1"
 	grep -q -- "$PLIST_JOB_PLACEHOLDER" "$src" ||
@@ -104,10 +98,9 @@ cmd_install() {
 		_die "--interval must be an integer between 1 and 168 (got '${interval_hours}') — nothing was placed"
 		;;
 	0[0-9]*)
-		# 先頭0は、ここでの範囲検査（test -lt/-gt）もジョブ本体の算術展開も
-		# 10進ではなく8進として読む。08・09 はそもそも無効な8進数として
-		# 算術エラーになり、010 は黙って8として扱われる——どちらも拒否し、
-		# 先頭0の綴り自体を無効とする。
+		# 先頭 0 は、ここでの範囲検査（test -lt/-gt）もジョブ本体の算術展開も 10 進では
+		# なく 8 進として読む。08・09 は無効な 8 進数として算術エラーになり、010 は黙って
+		# 8 として扱われる——どちらも拒否し、先頭 0 の綴り自体を無効とする。
 		_die "--interval must not have a leading zero (got '${interval_hours}') — nothing was placed"
 		;;
 	esac
@@ -115,8 +108,6 @@ cmd_install() {
 		_die "--interval must be an integer between 1 and 168 (got '${interval_hours}') — nothing was placed"
 	fi
 
-	# 特権は要らないが、docker の絶対パス解決と配布物の存在確認は実際に
-	# 置く前に済ませる。loopback-setup.sh の「検証は先、変更は後」と同じ順序。
 	local docker_path
 	docker_path="$(command -v docker 2>/dev/null || true)"
 	[ -n "$docker_path" ] ||
@@ -157,8 +148,8 @@ cmd_install() {
 	rm -f "$plist_tmp"
 	printf 'launchd: installed %s\n' "$PLIST_PATH"
 
-	# 入れ直しに備えて一度外してから入れる。失敗（まだ読み込まれていない）
-	# は正常な経路なので握る。loopback-setup.sh の install と同じ理由。
+	# 入れ直しに備えて一度外してから入れる。失敗（まだ読み込まれていない）は正常な
+	# 経路なので握る。
 	launchctl bootout "$LAUNCHD_DOMAIN" "$PLIST_PATH" 2>/dev/null || true
 
 	if launchctl bootstrap "$LAUNCHD_DOMAIN" "$PLIST_PATH"; then

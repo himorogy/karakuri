@@ -1,50 +1,21 @@
 #!/usr/bin/env bash
 #
-# loopback-setup.sh — loopback alias と /etc/hosts の管理コマンド（macOS）
+# 置き場所の理由は host-tools/README.md「これは何か」。このスクリプトは sudo 付きで
+# root 所有の /etc/hosts と /Library/LaunchDaemons を書き換えるので、workspace 内に
+# 置いたまま人間が実行すると、dev container の中で常駐する LLM エージェントが
+# このファイルを書き換え、次に人間が打った 1 回で任意のコマンドを root で走らせ
+# られる。
 #
-# ============================================================================
-# このファイルを dev workspace の中から実行するな。
-# dev container に bind mount されるディレクトリの外（ホストの固定パス）に
-# 置いたものを使え。理由は dev-inject.sh / karakuri.sh の冒頭と同じで、
-# しかもこちらの方が直接的である: このスクリプトは sudo を伴って走り、
-# root 所有の /etc/hosts と /Library/LaunchDaemons を書き換える。
-# workspace 内に置いたまま人間がホストで sudo 付きで実行する運用にすると、
-# dev container の中で常駐する LLM エージェントがこのファイルを書き換え、
-# 次に人間が打った 1 回で任意のコマンドを root で走らせられる。
-# ============================================================================
+# macOS で 127.0.0.1 以外の loopback アドレスを bind するには lo0 の alias が要り、
+# それは再起動で消える。背景と全体像は images/devcontainer-base/PORT-FORWARDING.md
+# 「2. `/etc/hosts` と loopback エイリアス」。
 #
-# 何のためのものか
-# ----------------
-# コンテナ内のサービスへはホストから SSH port forwarding で到達する
-# （images/devcontainer-base/PORT-FORWARDING.md）。転送の bind 先を
-# プロジェクトごとに別の loopback アドレスにすると、プロジェクト間で
-# ポート番号を使い回せる（4588 を同時に 3 つ開けても衝突しない）。
-#
-# ところが macOS では、127.0.0.1 以外の loopback アドレスは
-# `ifconfig lo0 alias <addr> up` で明示的に有効化しない限り bind できず、
-# 張った結果は再起動で消える。この 2 つを人間が覚えている構成にすると、
-# 「再起動した日だけ port forwarding が張れない」という、原因の見えない
-# 壊れ方をする。ここで配っているのは、その一手間を設定ファイル 1 枚と
-# LaunchDaemon 1 つに落として、起動のたびに再現させるための道具である。
-#
-# どのアドレスをどのプロジェクトに割り当てるかは決めない
-# ------------------------------------------------------
-# このツールは「言われたアドレスを張る」だけで、割り当ての規則は持たない。
-# 127.0.1.x を 1 プロジェクトずつ使うのも、サービス種別で 127.0.2.x を
-# 分けるのも、単なる流儀である。ツールが決め打つと、その流儀に合わない
-# 使い方をする人はツールごと使えなくなる（そして各自が sudo ifconfig を
-# 手で打つ運用へ戻る）。割り当ての記録は各プロジェクトの
-# .devcontainer/README.md 側に置くこと。
-#
-# シェルオプションについて
-# ------------------------
-# karakuri.sh には「トップレベルに set -euo pipefail を書かない」という
-# 規律があるが、あれは source されるファイル（＝利用者の対話シェルそのもの
-# にオプションが残る）に当たる規律である。このファイルは独立した実行
-# スクリプトで、オプションが効く範囲はこのプロセスの中だけなので、
-# 素直に設定してよい。むしろ設定しない方が危ない: 下で /etc/hosts を
-# 組み立て直しており、途中のコマンドが失敗したことを見落としたまま
-# 次の行へ進むと、欠けた内容で /etc/hosts を上書きすることになる。
+# karakuri.sh の「トップレベルに set -euo pipefail を書かない」という規律は、source
+# される（利用者の対話シェルにオプションが残る）ファイルに当たる。このファイルは
+# 独立した実行スクリプトでオプションはこのプロセスの中だけに効くので、素直に設定
+# してよい。むしろ設定しない方が危ない: 下で /etc/hosts を組み立て直しており、途中の
+# コマンドの失敗を見落としたまま次の行へ進むと、欠けた内容で /etc/hosts を上書き
+# することになる。
 
 set -euo pipefail
 
@@ -55,8 +26,6 @@ set -euo pipefail
 set -f
 
 # --- 定数 ---------------------------------------------------------------------
-# 配置先は全部ここに集めてある。install が置く先と、add / remove / list が
-# 読む先が同じであることを、1 画面で確かめられるようにするため。
 CONF_DIR="/etc/karakuri"
 CONF="${CONF_DIR}/loopback-aliases"
 DAEMON_DIR="/usr/local/libexec"
@@ -65,23 +34,14 @@ PLIST_PATH="/Library/LaunchDaemons/com.karakuri.loopback-aliases.plist"
 HOSTS="/etc/hosts"
 HOSTS_BAK="/etc/hosts.karakuri.bak"
 
-# 設定ファイルの退避先。/etc/hosts と同じく 1 世代だけ持つ。
-# 設定ファイルは「手で編集してよい」と雛形の中で明言しており、利用者の
-# 覚え書き（どのアドレスがどのプロジェクトか）が入っている前提のファイル
-# である。こちらが組み立て直して被せる以上、/etc/hosts にだけ退避があって
-# こちらに無いのは筋が通らない。退避先を CONF から導いているのは、
-# CONF_DIR を変えたときに置き去りにならないようにするため。
+# 設定ファイルの退避先。/etc/hosts と同じく 1 世代だけ持つ。手で編集してよく利用者の
+# 覚え書きが入っている前提のファイルを、こちらが組み立て直して被せる以上、退避が
+# /etc/hosts にしか無いのは筋が通らない。CONF から導くのは、CONF_DIR を変えたとき
+# 置き去りにならないようにするため。
 CONF_BAK="${CONF}.bak"
 
-# 判定は Darwin かどうかの二値で、非 Darwin を Windows とみなしている。
-# Linux ではこの前提が成り立たず、/etc/hosts が名前解決に効くのに管理
-# ブロックが書かれない（host-tools/README.md の既知の制限）。
-#
-# lo0 の alias と、それに依存する /etc/hosts の管理ブロックは macOS 固有の
-# 迂回策である。Windows は 127.0.0.0/8 全体を最初から bind でき、Git Bash の
-# /etc/hosts は Windows 側の名前解決に使われないので書き換えても効かない。
-# したがって非 macOS では何もせず、その旨を示して終了する。ここより先は
-# すべて macOS 側の処理として書ける。
+# 判定は Darwin かどうかの二値で、非 Darwin を Windows とみなしている。Linux では
+# この前提が成り立たない（host-tools/README.md「初回インストール」の既知の制限）。
 if [ "$(uname -s)" != "Darwin" ]; then
 	printf 'karakuri-loopback: macOS only, doing nothing. lo0 aliasing and the managed /etc/hosts block work around macOS requiring an explicit alias for any loopback address other than 127.0.0.1; Windows binds 127.0.0.0/8 already, and its Git Bash /etc/hosts is not consulted by Windows name resolution. No changes were made.\n' >&2
 	exit 0
@@ -89,17 +49,13 @@ fi
 
 ROOT_GROUP="wheel"
 
-# /etc/hosts の中で、このツールが書き換えてよい範囲を囲むマーカー。
-# 文字列そのものが契約なので、変えると既存のブロックが「見えないブロック」
-# になって二重に書かれる。変更するときは移行手順込みで考えること。
+# /etc/hosts の中で、このツールが書き換えてよい範囲を囲むマーカー。文字列を変えると
+# 既存のブロックが「見えないブロック」になって二重に書かれる。
 HOSTS_BEGIN="# BEGIN karakuri (managed) — do not edit by hand"
 HOSTS_END="# END karakuri"
 
-# 配布物（loopback/ ディレクトリ）はこのスクリプトの隣にある前提で、
-# 自分自身のパスから引く。PATH に入れても ~/.local/bin から symlink しても
-# 動くように、というのが karakuri.sh 側の方針だが、こちらは symlink 越しの
-# 解決までは面倒を見ない（install のときにファイルが見つからなければ、
-# その旨を名指しで報告して止まる）。
+# 配布物（loopback/ ディレクトリ）はこのスクリプトの隣にある前提で、自分自身の
+# パスから引く。symlink 越しの解決までは面倒を見ない。
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_DIR="${SELF_DIR}/loopback"
 
@@ -117,12 +73,12 @@ _die() {
 
 # --- 一時ファイル -------------------------------------------------------------
 # /etc/hosts と設定ファイルは、組み立て終えたものを一度に被せる形で更新する
-# （途中経過を見せない）。その組み立て先が一時ファイル。用途ごとに変数を
-# 分けてあり、掃除はまとめて行う:
+# （途中経過を見せない）。その組み立て先が一時ファイル。用途ごとに変数を分け、
+# 掃除はまとめて行う:
 #
 #   _tmp    組み立て先（これから被せる中身）
-#   _snap   /etc/hosts の写し。行番号の算出も head/tail もバックアップも
-#           すべてこの 1 枚から取る（下の「3 パスの読み直し」の項を参照）
+#   _snap   /etc/hosts の写し。以降の読み取りはすべてこの 1 枚から取る
+#           （理由は下の「/etc/hosts」節）
 #   _csnap  設定ファイルの写し。同じ理由と、書き戻す直前の突合に使う
 #   _staged sudo install で置いた「差し替え前の新ファイル」。root 所有なので
 #           掃除にも sudo が要る（普通の一時ファイルと同じには消せない）
@@ -158,13 +114,11 @@ _cleanup() {
 	fi
 	_csnap=""
 
-	# 差し替え直前の新ファイル（例: /etc/hosts.karakuri.new）は root 所有で、
-	# mv が終わる前に落ちるとそこに残る。残したままにすると、次に何が起きたか
-	# 分からない人が /etc の中に見慣れないファイルを見つけることになるので、
-	# ここで消す。存在するときだけ sudo を呼ぶのは、正常な失敗経路（引数の
-	# 検証で弾かれた等）で終了 trap がパスワードを聞き始めないため。-n を
-	# 付けて聞かずに諦めるのも同じ理由で、ここに来ている時点で直前に sudo を
-	# 通しているので資格情報は残っており、通常は消える。
+	# 差し替え直前の新ファイル（例: /etc/hosts.karakuri.new）は root 所有で、mv が
+	# 終わる前に落ちるとそこに残るので、ここで消す。存在するときだけ sudo を呼ぶのは、
+	# 正常な失敗経路（引数の検証で弾かれた等）で終了 trap がパスワードを聞き始めない
+	# ため。-n を付けて聞かずに諦めるのも同じ理由で、ここに来ている時点で直前に sudo
+	# を通しているので資格情報は残っており、通常は消える。
 	if [ -n "$_staged" ] && [ -e "$_staged" ]; then
 		sudo -n rm -f "$_staged" 2>/dev/null || true
 	fi
@@ -172,18 +126,13 @@ _cleanup() {
 	return 0
 }
 
-# 正常終了でも異常終了でも消す。組み立て途中の /etc/hosts の写しを
-# /tmp に置き去りにしない（内容そのものは秘密ではないが、次に走ったときに
-# 古い写しを掴む余地を残さない）。
+# 正常終了でも異常終了でも消す。組み立て途中の /etc/hosts の写しを /tmp に置き去りに
+# しない（内容そのものは秘密ではない）。
 trap _cleanup EXIT
-# シグナルで殺されたときは EXIT trap が走らないので、明示的に exit へ
-# 落として EXIT trap を通す。128 + シグナル番号が慣例の終了コード。
-#
-# HUP も捕る。このスクリプトは sudo のパスワード待ちで止まることがあり、
-# そこで端末（ターミナルのタブ、ssh の接続）を閉じると HUP が飛ぶ。
-# 捕っていないと、一時ファイルと _staged の両方が置き去りになる。
-# 実際にはこれが一番起きやすい中断であって、INT/TERM より優先度が低い
-# 理由は無い。
+# シグナルで殺されたときは EXIT trap が走らないので、明示的に exit へ落として EXIT
+# trap を通す。128 + シグナル番号が慣例の終了コード。HUP も捕るのは、sudo のパス
+# ワード待ちで止まっているときに端末を閉じると HUP が飛び、捕っていないと一時
+# ファイルと _staged の両方が置き去りになるため。
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -191,31 +140,22 @@ trap 'exit 143' TERM
 # --- 原子的な差し替え -----------------------------------------------------------
 # _atomic_replace <src> <dst> — <dst> の中身を <src> のものに差し替える。
 #
-# 元はここが `sudo cp "$_tmp" "$HOSTS"` で、「mv は一時ファイル側の所有者・
-# パーミッション・ACL を持ち込むから cp を使う」と書いてあった。あの判断は
-# 誤りだったので撤回する。cp は dst を truncate してから書くので、その 1 行の
-# 途中で中断（電源断、kill -9）されると /etc/hosts が欠けた状態で残り、
-# ホストの名前解決が全面的に止まる。しかも壊れたことは「なぜかネットワークが
-# 動かない」という形でしか見えない。
+# cp で被せると dst を truncate してから書くので、その途中で中断（電源断、kill -9）
+# されると /etc/hosts が欠けた状態で残り、ホストの名前解決が全面的に止まる。しかも
+# 壊れたことは「なぜかネットワークが動かない」という形でしか見えない。そこで、dst と
+# 同じディレクトリ（＝同じファイルシステム）に install(1) で所有者・group・モードを
+# 明示した新ファイルを作り、mv で差し替える。同一 fs 内の mv は rename(2) なので、
+# dst が「無い」あるいは「欠けている」状態を他のプロセスが観測する瞬間が無い。
 #
-# 属性の心配は install(1) に所有者・group・モードを明示すれば消える。つまり
-# cp を選ぶ理由だった問題は別の方法で解けるのに対し、truncate の隙間は
-# cp を使う限り消せない。そこで、dst と同じディレクトリ（＝同じファイル
-# システム）に属性を明示した新ファイルを作り、mv で差し替える。同一 fs 内の
-# mv は rename(2) なので、dst が「無い」あるいは「欠けている」状態を他の
-# プロセスが観測する瞬間が無い。
+# 捨てたものは ACL である。rename(2) で入れ替わる以上、dst に付いていた ACL は引き
+# 継がれない。/etc/hosts に ACL を付ける運用は事実上無く、あったとしても失われた
+# ことは `ls -le` で見えて手で戻せる。中断で名前解決が止まる方は見えず、戻す手段
+# （バックアップから手で書く）も重いので、ACL を捨てて中断耐性を取る。
 #
-# 捨てたものは ACL である。rename(2) で入れ替わる以上、dst に付いていた ACL は
-# 引き継がれない。/etc/hosts に ACL を付ける運用は事実上無く、あったとしても
-# 失われたことは `ls -le` で見えて手で戻せる。中断で名前解決が止まる方は
-# 見えず、戻す手段も（バックアップから手で書くしかない）重い。天秤の傾きが
-# 桁違いなので、ACL を捨てて中断耐性を取る。
-#
-# 失敗を `set -e` に任せず 1 つずつ見ているのは、この関数の呼び出し元
-# （_hosts_write）が `_hosts_write ... || exit 1` の形で呼ばれるためである。
-# bash は `||` の左側にある関数の中では set -e を効かせない。任せたままだと、
-# mv が失敗しても下の `_staged=""` まで進み、掃除の対象から外れた置きかけの
-# ファイルを /etc に残したまま、成功として返る。
+# 失敗を `set -e` に任せず 1 つずつ見ているのは、呼び出し元（_hosts_write）が
+# `_hosts_write ... || exit 1` の形で呼ぶため。bash は `||` の左側にある関数の中では
+# set -e を効かせない。任せたままだと、mv が失敗しても下の `_staged=""` まで進み、
+# 掃除の対象から外れた置きかけのファイルを /etc に残したまま成功として返る。
 _atomic_replace() {
 	local src="$1" dst="$2"
 
@@ -267,49 +207,37 @@ EOF
 
 # _looks_like_addr <arg> — その引数が「アドレスのつもりで打たれたか」を見る。
 #
-# 4 つの数字を . で繋いだ形なら、値が範囲外でもアドレスとして扱い、
-# _check_addr に判定させる。ホスト名の規則（英数字と . と -）は
-# `10.0.0.1` のような文字列も通してしまうので、先にこちらで拾わないと
-# 「アドレスを打ったつもりが、存在しないホスト名の削除として黙って
-# 成功する」が起きる。判定と検査を分けてあるのはこのためで、ここは
-# 「どちらのつもりで打たれたか」だけを見る。
-#
-# 使うのは remove の引数の振り分けと、_check_hostname（ホスト名の位置に
-# アドレスが来ていないか）と、管理ブロックの行の見分け（アドレス行か、
-# 利用者が置いたコメント行か）の 3 箇所。同じ「アドレスの形か」の判定を
-# それぞれで書き直すと、片方だけ緩い規則が残る。
+# 4 つの数字を . で繋いだ形なら、値が範囲外でもアドレスとして扱い、_check_addr に
+# 判定させる。ホスト名の規則（英数字と . と -）は `10.0.0.1` のような文字列も通して
+# しまうので、先にこちらで拾わないと「アドレスを打ったつもりが、存在しないホスト名の
+# 削除として黙って成功する」が起きる。判定と検査を分けてあるのはこのためで、ここは
+# 「どちらのつもりで打たれたか」だけを見る。同じ判定を各所で書き直すと、片方だけ
+# 緩い規則が残る。
 _looks_like_addr() {
 	local re='^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
 	[[ "$1" =~ $re ]]
 }
 
-# _check_addr <addr> — 張ってよいアドレスかを見る。
 _check_addr() {
 	local addr="$1"
 
-	# 127.0.0.1 は拒否する。lo0 には常に載っているので alias は要らず、
-	# 受け入れると /etc/hosts の管理ブロックに 127.0.0.1 の行を作ることに
-	# なる。あのアドレスには既定の `127.0.0.1 localhost` 行があり、同じ
-	# アドレスの割り当てが 2 箇所（既定行と管理ブロック）に分かれた状態は、
-	# 後で名前が引けなくなったときに追う場所を増やすだけである。
 	if [ "$addr" = "127.0.0.1" ]; then
 		_err "127.0.0.1 is not managed here: it is always on lo0, so it needs no alias, and putting it in the managed /etc/hosts block would split it across two places. If you use the VS Code auto-forwarding (which can only bind 127.0.0.1), add the line '127.0.0.1 <name>' to /etc/hosts yourself"
 		return 1
 	fi
 
-	# 先頭オクテットは 127 に固定。第 2 以降は 0〜255 の 10 進数で、
-	# 先頭 0 の桁埋め（127.0.1.010 など）は弾く。inet_aton は先頭 0 の
-	# オクテットを 8 進として読むため、桁埋めを許すと設定ファイルに
-	# 書かれている文字列と lo0 に実際に載るアドレスが食い違う
-	# （010 は 8 進の 8）。読んだままが載る、という状態を保つ。
+	# 先頭オクテットは 127 に固定。第 2 以降は 0〜255 の 10 進数で、先頭 0 の桁埋め
+	# （127.0.1.010 など）は弾く。inet_aton は先頭 0 のオクテットを 8 進として読む
+	# ため、桁埋めを許すと設定ファイルに書かれている文字列と lo0 に実際に載る
+	# アドレスが食い違う（010 は 8 進の 8）。
 	local re='^127\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$'
 	if [[ ! "$addr" =~ $re ]]; then
 		_err "'${addr}' is not a loopback address this tool manages. Pass four decimal octets starting with 127 (for example 127.0.1.1); no leading zeros"
 		return 1
 	fi
 
-	# o1 は上の正規表現により必ず 127 なので見ない（受け取っているのは、
-	# read の最後の変数に残りが全部入る挙動を避けるため）。
+	# o1 は上の正規表現により必ず 127 なので見ない。受け取っているのは、read の最後の
+	# 変数に残りが全部入る挙動を避けるため。
 	local o1 o2 o3 o4 o
 	# shellcheck disable=SC2034 # o1 は捨てる。受け取らないと o3 に残りが入る
 	IFS=. read -r o1 o2 o3 o4 <<<"$addr"
@@ -322,11 +250,9 @@ _check_addr() {
 	return 0
 }
 
-# _check_hostname <name> — /etc/hosts に書いてよい名前かを見る。
-#
-# 長さの上限 253 は FQDN の上限（RFC 1035 の 255 バイト表現から、根の
-# ラベルと長さバイトを引いた値）。ここで見ているのは「hosts ファイルに
-# 書ける形か」であって名前解決の可否ではないので、これ以上は絞らない。
+# 長さの上限 253 は FQDN の上限（RFC 1035 の 255 バイト表現から、根のラベルと
+# 長さバイトを引いた値）。見ているのは「hosts ファイルに書ける形か」であって
+# 名前解決の可否ではないので、これ以上は絞らない。
 _check_hostname() {
 	local name="$1"
 	local re='^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$'
@@ -336,25 +262,16 @@ _check_hostname() {
 		return 1
 	fi
 
-	# ホスト名の位置にアドレスを書かせない。上の正規表現は英数字と . と -
-	# を通すので `10.0.0.1` も素通りし、`add 127.0.1.5 10.0.0.1` が
-	# `127.0.1.5 10.0.0.1` という行を作れてしまう。しかもその行は消せない:
-	# `remove 10.0.0.1` は _looks_like_addr が先に拾ってアドレスとして
-	# _check_addr に渡すので拒否され、ホスト名としては二度と指定できない。
-	# 作れるが消せない状態を作らない、というのがここの目的である。
-	# 判定は remove 側と同じ _looks_like_addr を使う（同じ「アドレスの形」の
-	# 規則を 2 箇所に書かない）。
+	# ホスト名の位置にアドレスを書かせない。上の正規表現は `10.0.0.1` も通すので、
+	# `add 127.0.1.5 10.0.0.1` が `127.0.1.5 10.0.0.1` という行を作れてしまい、しかも
+	# その行は消せない: `remove 10.0.0.1` は _looks_like_addr が先にアドレスとして拾って
+	# 拒否するので、ホスト名としては二度と指定できない。作れるが消せない状態を作らない
+	# ための検査で、判定は remove 側と同じ _looks_like_addr を使う。
 	if _looks_like_addr "$name"; then
 		_err "'${name}' looks like an address, not a hostname. The hostname positions of 'add' take names only — if you meant to alias another address, run a separate 'karakuri-loopback add ${name}'"
 		return 1
 	fi
 
-	# 予約された名前は拒否する。`add 127.0.1.1 localhost` は管理ブロックに
-	# 2 つ目の localhost 行を作る。/etc/hosts は先に一致した行が勝つので、
-	# 既定の `127.0.0.1 localhost` が生きたまま、こちらの行だけが効かない
-	# ものとして残る。これは _check_addr が 127.0.0.1 を拒否して避けている
-	# 「同じ名前が 2 箇所に分かれる」状態そのもので、名前の側から入られたら
-	# 同じことである。broadcasthost（255.255.255.255）も同じ理由で拒否する。
 	case "$name" in
 	localhost | broadcasthost)
 		_err "'${name}' is reserved by the default ${HOSTS} entries: adding it here would create a second line for a name that already resolves, and only the first match wins. Pick a name of your own (for example '<project>.test')"
@@ -384,7 +301,6 @@ _conf_addrs() {
 	awk '$1 ~ /^#/ { next } NF > 0 { print $1 }' "$f"
 }
 
-# _conf_has <addr> [file] — 既に書かれているか。
 _conf_has() {
 	local addr="$1" f="${2:-$CONF}" a
 	while IFS= read -r a; do
@@ -394,11 +310,6 @@ _conf_has() {
 }
 
 # _conf_snapshot — 設定ファイルの写しを 1 枚取り、$_csnap に残す。
-#
-# 読んだ内容と書き戻す土台を同じ 1 枚にするためのもの。元の組み立ては
-# 「実物を読む → sudo のパスワード待ちで数秒〜数十秒止まる → 実物へ書く」
-# で、その待ちの間に別の端末で `karakuri-loopback add` を打たれると、
-# あちらの追記が黙って消えていた。
 _conf_snapshot() {
 	[ -r "$CONF" ] || _die "cannot read ${CONF}"
 	_csnap="$(_newtemp)"
@@ -406,7 +317,6 @@ _conf_snapshot() {
 	return 0
 }
 
-# _conf_replace <組み立てたファイル> — 設定ファイルを差し替える。
 _conf_replace() {
 	local src="$1"
 
@@ -432,13 +342,11 @@ _conf_replace() {
 
 # _conf_append <addr> — 設定ファイルの末尾にアドレスを 1 行足す。
 #
-# 元は `printf '%s\n' "$addr" | sudo tee -a "$CONF"` だった。tee -a は既存の
-# 内容が改行で終わっているかを見ない。雛形の最終行はコメントなので、末尾の
-# 改行が落ちていると `…書くこと。127.0.1.1` という 1 行になり、daemon も
-# _conf_addrs もそれをコメントとして読み飛ばす。add は成功と表示し ifconfig も
-# 通るのに、再起動でアドレスが消え、log にも何も出ない。手で編集してよいと
-# 明言しているファイルなのだから、末尾改行が無い状態は普通に起こる。
-# /etc/hosts 側（_hosts_write）には同じ配慮が最初から入っていた。揃える。
+# `tee -a` で足さないのは、既存の内容が改行で終わっているかを見ないため。雛形の
+# 最終行はコメントなので、末尾の改行が落ちていると `…書くこと。127.0.1.1` という
+# 1 行になり、daemon も _conf_addrs もそれをコメントとして読み飛ばす。add は成功と
+# 表示し ifconfig も通るのに、再起動でアドレスが消え、log にも何も出ない。手で編集
+# してよいファイルなので、末尾改行が無い状態は普通に起こる。
 _conf_append() {
 	local addr="$1"
 
@@ -457,28 +365,19 @@ _conf_append() {
 }
 
 # --- /etc/hosts ---------------------------------------------------------------
-# ここが一番慎重に扱う面である。/etc/hosts は Docker Desktop をはじめ他の
-# ツールも書き込むファイルで、しかも壊すと名前解決が丸ごと止まる。
-# 規律は 3 つ:
+# ここが一番慎重に扱う面である。/etc/hosts は Docker Desktop をはじめ他のツールも
+# 書き込むファイルで、しかも壊すと名前解決が丸ごと止まる。
 #
-#   1. マーカーで囲んだ範囲の外は 1 バイトも変えない
-#   2. 書き換える前に必ず退避を取る
-#   3. マーカーの対応が壊れていたら、直さずに止めて人間に返す
-#   4. 1 回の実行では /etc/hosts を 1 度しか読まない
+# 1 回の実行では /etc/hosts を 1 度しか読まず、最初に取った写し（_hosts_snapshot）
+# から行番号の算出も head / tail も退避もすべて取る。写しと実物がずれていないことは、
+# 被せる直前に 1 度だけ確かめる（_hosts_write の cmp）。マーカーの行番号を grep で
+# 決めた後に head と tail が実物を読み直す形だと、その間に他のツールが 1 行足した
+# だけで行番号がずれ、管理ブロックの外を巻き込んで切り貼りする。
 #
-# 4 が要るのは、他のプロセスが同時に書くからである。元の組み立ては、
-# マーカーの行番号を grep で決めた後、head と tail が実物をもう一度ずつ
-# 読み直していた（3 パス）。その間に Docker Desktop が 1 行足せば行番号が
-# ずれ、管理ブロックの外を巻き込んで切り貼りすることになる。今は最初に
-# 写しを 1 枚取り（_hosts_snapshot）、行番号の算出も head も tail も
-# 退避もすべてその 1 枚から取る。写しと実物がずれていないことは、被せる
-# 直前に 1 度だけ確かめる（_hosts_write の cmp）。
-#
-# 3 が要るのは、壊れ方の推測が要るからである。開始マーカーだけがある状態は
-# 「終了マーカーを消してしまった」のかもしれないし「他のツールが範囲ごと
-# 持って行った」のかもしれない。前者だと思って末尾までを管理範囲とみなすと、
-# 後者だったときに無関係な行を消す。読み手が誰かは分からないが、少なくとも
-# ここで推測しないでおけば、消えていないものを消さずに済む。
+# マーカーの対応が壊れていたら直さずに止めるのは、壊れ方の推測が要るため。開始
+# マーカーだけがある状態は「終了マーカーを消してしまった」のかもしれないし「他の
+# ツールが範囲ごと持って行った」のかもしれない。前者と見て末尾までを管理範囲と
+# みなすと、後者のとき無関係な行を消す。
 
 # _count_lines <text> — 空文字列を 0 行として数える。
 # `printf '%s\n' "" | wc -l` は 1 を返すので、そのままでは使えない。
@@ -500,16 +399,12 @@ _hosts_snapshot() {
 }
 
 # _hosts_marker_lines <marker> — マーカーに完全一致する行の行番号を出す。
-# -x -F で「行まるごとの固定文字列一致」に絞る。マーカーには括弧や `-` が
-# 含まれるので、正規表現として解釈させない。
+# -x -F で「行まるごとの固定文字列一致」に絞る。マーカーには括弧や `-` が含まれる
+# ので、正規表現として解釈させない。
 #
-# grep の終了コードは 3 通りある。0 が「見つかった」、1 が「無かった」、
-# 2 以上が「読めない・I/O が失敗した」である。元は `2>/dev/null || true` で
-# 3 つとも同じ扱いにしていたが、それだと 2 のときに「マーカーが無い」と
-# 読める空文字列が返り、_hosts_bounds が "0 0"（ブロックが無い）を返して
-# 既存のブロックを見落とし、末尾に 2 つ目のブロックを作る。壊れ方として
-# 一番たちが悪いのは、失敗が成功の顔をして別の結果になることなので、
-# 1 と 2 は分けて、2 はその場で止める。
+# grep の終了コードは 0（見つかった）・1（無かった）・2 以上（読めない・I/O の失敗）
+# の 3 通りで、1 と 2 は分けて 2 はその場で止める。2 を「マーカーが無い」と同じに
+# 扱うと、既存のブロックを見落として末尾に 2 つ目のブロックを作る。
 _hosts_marker_lines() {
 	local out rc=0
 
@@ -529,8 +424,7 @@ _hosts_marker_lines() {
 	return 0
 }
 
-# _hosts_bounds — 管理ブロックの開始行と終了行を "<begin> <end>" で出す。
-# ブロックが無ければ "0 0"。対応が壊れていれば報告して非ゼロで返る。
+# _hosts_bounds — "<begin> <end>" を出す。ブロックが無ければ "0 0"。
 _hosts_bounds() {
 	local begins ends nb ne b e
 
@@ -565,9 +459,6 @@ _hosts_bounds() {
 	return 0
 }
 
-# _hosts_body <begin> <end> — マーカーの内側の行を出す（空なら何も出さない）。
-# 行番号を決めた写しと同じ写しから切り出す。実物を読み直すと、行番号を
-# 決めた時点との間に他のプロセスが書いた分だけずれる。
 _hosts_body() {
 	local b="$1" e="$2"
 	if [ "$b" -eq 0 ]; then
@@ -579,8 +470,6 @@ _hosts_body() {
 	sed -n "$((b + 1)),$((e - 1))p" "$_snap"
 }
 
-# _hosts_write <body> — マーカーの内側を <body> で置き換える。
-# ブロックが無ければファイル末尾に新設する。
 _hosts_write() {
 	local body="$1"
 	local bounds b e
@@ -595,10 +484,8 @@ _hosts_write() {
 
 	if [ "$b" -eq 0 ]; then
 		cat "$_snap" >"$_tmp"
-		# 末尾が改行で終わっていないファイルにそのまま追記すると、
-		# 最終行と開始マーカーが 1 行に繋がる。`$(...)` は末尾の改行を
-		# 落とすので、最後の 1 バイトを取って空に見えれば改行だった、と
-		# 判定できる。
+		# 末尾が改行で終わっていないと最終行と開始マーカーが 1 行に繋がる。`$(...)` は
+		# 末尾の改行を落とすので、最後の 1 バイトが空に見えれば改行だった、と判定できる。
 		if [ -n "$(tail -c 1 "$_snap")" ]; then
 			printf '\n' >>"$_tmp"
 		fi
@@ -627,23 +514,18 @@ _hosts_write() {
 		} >"$_tmp"
 	fi
 
-	# 被せる直前に、写しを取ってから実物が動いていないかを 1 度だけ確かめる。
-	# 動いていたら何も書かずに止める。sudo のパスワード待ちを挟む以上、
-	# 写しを取ってから被せるまでには数十秒あることがあり、その間に
-	# Docker Desktop や別の端末が書けば、こちらが被せた瞬間にその分が消える。
-	# 消したものは退避にも入らない（退避も写しから作るため）ので、黙って
-	# 消えるより打ち直させる方がよい。
+	# 被せる直前に、写しを取ってから実物が動いていないかを 1 度だけ確かめる。sudo の
+	# パスワード待ちを挟む以上、写しを取ってから被せるまでには数十秒あることがあり、
+	# その間に他のプロセスが書いた分は、退避も写しから作るため黙って消える。
 	if ! cmp -s "$_snap" "$HOSTS"; then
 		_die "${HOSTS} changed while this command was running — another process (Docker Desktop, another 'karakuri-loopback' run, a hand edit) got there first. Nothing was written; run the same command again"
 	fi
 
-	# 退避は毎回上書きの 1 世代だけ。世代を持たせると、どれが「壊れる前」
-	# なのかを選ぶ判断が要る。ここで守りたいのは「直前の 1 回で壊した」
-	# 場合の戻し先であって、履歴ではない。
+	# 退避は毎回上書きの 1 世代だけ。世代を持たせると、どれが「壊れる前」なのかを選ぶ
+	# 判断が要る。守りたいのは「直前の 1 回で壊した」場合の戻し先であって、履歴ではない。
 	#
-	# 退避元が実物ではなく写しなのは、直前の cmp を通っている以上どちらでも
-	# 同じ内容だからであり、かつ「退避した内容」と「切り貼りの土台にした
-	# 内容」が定義上ずれないため。属性は install で明示する（cp だと
+	# 退避元は写し。直前の cmp を通っているので実物と同じ内容で、かつ「退避した内容」と
+	# 「切り貼りの土台にした内容」が定義上ずれない。属性は install で明示する（cp だと
 	# 退避先が既にあるときと無いときでモードが変わる）。
 	#
 	# ここも失敗を明示的に見る（呼び出し元が `|| exit 1` で呼ぶため、
@@ -657,16 +539,11 @@ _hosts_write() {
 	return 0
 }
 
-# 管理ブロックの中には、利用者が置いたコメント行（`# api は 127.0.2.7`）が
-# 入り得る。ブロックの中は触るなと書いてあるのはマーカーの外の話で、中は
-# こちらが組み立て直す領域だが、だからといって利用者の書いた行を消してよい
-# ことにはならない。以下の 4 つは、先頭フィールドがアドレスの形をしていない
-# 行を「アドレス行ではない」と見なして、読むときは無視し、書くときはそのまま
-# 通す。判定は _looks_like_addr で、add / remove / hosts の見分けで同じ規則を
-# 使う（コメント行の `#` を「アドレス」と読んで `already mapped to #` のような
-# 報告を出さないため）。
-#
-# _body_has_name <body> <name> — ブロック内でその名前が使われているか。
+# 管理ブロックの中の、先頭フィールドがアドレスの形をしていない行（利用者が置いた
+# コメント行）は「アドレス行ではない」と見なす。判定を _looks_like_addr に揃えるのは、
+# コメント行の `#` を「アドレス」と読んで `already mapped to #` のような報告を出さない
+# ため。
+
 _body_has_name() {
 	local body="$1" name="$2" line laddr lrest w
 	[ -n "$body" ] || return 1
@@ -681,7 +558,6 @@ _body_has_name() {
 	return 1
 }
 
-# _body_addr_of_name <body> <name> — その名前が載っている行のアドレスを出す。
 _body_addr_of_name() {
 	local body="$1" name="$2" line laddr lrest w
 	[ -n "$body" ] || return 0
@@ -701,19 +577,12 @@ _body_addr_of_name() {
 
 # _body_add <body> <addr> <name>... — 新しいブロックの中身を出す。
 #
-# 同じアドレスの行が既にあれば、その行に足りない名前だけを足す（行を
-# 増やさない）。
+# 「その名前が既に別のアドレスに載っている」場合に止める検査は、ここには置かない。
+# cmd_add が特権操作へ入る前に同じ検査をしており、ここに同じ規則を書いても一度も
+# 到達せず、次に規則を変える人が片方だけ直しても気付けない場所になるため。
 #
-# 「その名前が既に別のアドレスに載っている」場合に止める検査は、ここには
-# 置かない。cmd_add が特権操作へ入る前に同じ検査をしており、_body_add の
-# 呼び出し元は cmd_add だけなので、ここに同じ規則を書いてもエラー文字列ごと
-# 二重になるだけで一度も到達しない。到達しないコードは、次に規則を変える人が
-# 片方だけ直しても誰も気付かない場所になる。検査は前（cmd_add）に 1 つだけ
-# 置く、という形を残す。
-#
-# 管理ブロックの外にある同名の行は見ない。あそこは他のツールと利用者の
-# 領分で、こちらが読んで判断に使うと「外を消してくれるはず」という期待を
-# 生む。外は 1 バイトも触らない、という規律の方を優先する。
+# 管理ブロックの外にある同名の行は見ない。あそこは他のツールと利用者の領分で、
+# こちらが読んで判断に使うと「外を消してくれるはず」という期待を生む。
 _body_add() {
 	local body="$1" addr="$2"
 	shift 2
@@ -741,7 +610,6 @@ _body_add() {
 			[ -n "$line" ] || continue
 			read -r laddr lrest <<<"$line"
 
-			# アドレス行でない行（利用者のコメント）は原文のまま通す。
 			if ! _looks_like_addr "$laddr"; then
 				out="${out:+${out}
 }${line}"
@@ -780,8 +648,6 @@ _body_add() {
 	return 0
 }
 
-# _body_remove_addr <body> <addr> — そのアドレスの行を丸ごと落とす。
-# 先頭フィールドの完全一致でしか落とさないので、コメント行は素通りする。
 _body_remove_addr() {
 	local body="$1" addr="$2"
 	local out="" line laddr lrest
@@ -799,8 +665,6 @@ _body_remove_addr() {
 	return 0
 }
 
-# _body_remove_name <body> <name> — その名前だけを落とす。
-# 行に他の名前が残るならアドレス行は残し、全部消えたら行ごと落とす。
 _body_remove_name() {
 	local body="$1" name="$2"
 	local out="" line laddr lrest kept w
@@ -810,11 +674,9 @@ _body_remove_name() {
 		[ -n "$line" ] || continue
 		read -r laddr lrest <<<"$line"
 
-		# アドレス行でない行は原文のまま通す。この判定が無いと、下の
-		# 「名前が 1 つも残らなかった行は落とす」がフィールド 1 つの行を
-		# 全部落とすので、利用者がブロックの中に置いた `# 4588 は api` の
-		# ようなコメント行が、無関係な remove のたびに消えていた。
-		# 消えたことは remove の出力にも出ない（消したのは名前だと言う）。
+		# アドレス行でない行は原文のまま通す。この判定が無いと、下の「名前が 1 つも残らな
+		# かった行は落とす」がフィールド 1 つの行を全部落とし、利用者が置いたコメント行が
+		# 無関係な remove のたびに消える。
 		if ! _looks_like_addr "$laddr"; then
 			out="${out:+${out}
 }${line}"
@@ -827,9 +689,6 @@ _body_remove_name() {
 			kept="${kept:+${kept} }${w}"
 		done
 
-		# 名前が 1 つも残らなかった行は落とす。アドレスだけの行を
-		# /etc/hosts に残しても意味が無く（名前の無い行は何も解決しない）、
-		# 「消したはずの名前の残骸」に見える。
 		[ -n "$kept" ] || continue
 		out="${out:+${out}
 }${laddr} ${kept}"
@@ -847,14 +706,11 @@ _body_remove_name() {
 #   設定ファイル  このスクリプトの $CONF と、daemon の中の CONF=
 #   daemon 本体    このスクリプトの $DAEMON_PATH と、plist の ProgramArguments[0]
 #
-# どちらも、片方だけ変えても install は最後まで通り、bootstrap も成功する。
-# 壊れていることが分かるのは次に再起動したとき（daemon が空のファイルを
-# 読む／launchd が居ないファイルを起動しようとする）で、そのころには install を
-# 打った記憶と結び付かない。定数を 1 箇所にまとめられない（配布物は独立した
-# ファイルとして root で実行される）以上、せめて置く直前に突き合わせる。
-#
-# 突合は特権に入る前に済ませる。不一致は「配置してから気付く」より
-# 「配置せずに止める」方が戻しやすい。
+# どちらも、片方だけ変えても install は最後まで通り、bootstrap も成功する。壊れて
+# いることが分かるのは次に再起動したとき（daemon が空のファイルを読む／launchd が
+# 居ないファイルを起動しようとする）で、そのころには install を打った記憶と結び
+# 付かない。定数を 1 箇所にまとめられない（配布物は独立したファイルとして root で
+# 実行される）以上、せめて置く直前に突き合わせる。
 _check_payload_paths() {
 	local src_daemon="$1" src_plist="$2"
 	local daemon_conf plist_prog
@@ -883,14 +739,9 @@ _check_payload_paths() {
 	return 0
 }
 
-# 何度打ってもよい（配布物を更新したら打ち直す、が想定している使い方）。
-# 上書きしないのは設定ファイルだけで、そこには利用者が足したアドレスが
-# 入っているため。
 cmd_install() {
 	[ "$#" -eq 0 ] || usage 1
 
-	# 特権に入る前に、置くものが揃っているかを一般ユーザー権限で確かめる。
-	# sudo のパスワードを打たせてから「配布物が無い」と言うのは順序が悪い。
 	local src_daemon="${SRC_DIR}/karakuri-loopback-aliases"
 	local src_plist="${SRC_DIR}/com.karakuri.loopback-aliases.plist"
 	[ -f "$src_daemon" ] || _die "cannot find '${src_daemon}'. The 'loopback' directory is expected next to this script — copy the whole host-tools/ directory, not just this file"
@@ -954,17 +805,8 @@ EOF
 	# 失敗を非ゼロで返す。
 	sudo launchctl bootout system "$PLIST_PATH" 2>/dev/null || true
 
-	# bootstrap の失敗は set -e に任せない。bootout は launchd が job を
-	# 落とし終える前に戻ることがあり、その直後の bootstrap は
-	# "already bootstrapped" で落ちる。set -e にそこで止めさせると、plist と
-	# daemon は配置済みなのに bootstrap も既存アドレスの復元も済んでいない
-	# 状態で終わる。「install は何度打ってもよい」という前提が、まさに
-	# 打ち直したくなる場面で崩れる。
-	#
-	# なので、ここでは握って何が起きたかと次の一手を返し、下の復元段までは
-	# 必ず走らせる。ただし終了コードは 0 にしない: LaunchDaemon が読み込まれた
-	# ことは確かめられておらず、成功として返すと「再起動したら消えた」に
-	# 逆戻りする。やることはやったうえで、非ゼロで人間に返す。
+	# bootstrap の失敗は set -e に任せない。bootout は launchd が job を落とし終える前に
+	# 戻ることがあり、その直後の bootstrap は "already bootstrapped" で落ちる。
 	local bootstrap_failed=0
 	if sudo launchctl bootstrap system "$PLIST_PATH"; then
 		printf 'launchd: bootstrapped com.karakuri.loopback-aliases\n'
@@ -973,13 +815,10 @@ EOF
 		_err "'launchctl bootstrap system ${PLIST_PATH}' failed. The most likely reason is that the job is already bootstrapped: 'bootout' can return before launchd has finished unloading it. Check with 'sudo launchctl print system/com.karakuri.loopback-aliases'; if it is there, run 'sudo launchctl bootout system/com.karakuri.loopback-aliases' and then 'karakuri-loopback install' again. Carrying on with the addresses below so that they are usable right now"
 	fi
 
-	# 設定済みのアドレスを今この場で張る。plist は RunAtLoad なので
-	# bootstrap した時点で daemon も走っているが、あちらの出力は log にしか
-	# 出ない。同じことをここでもう一度やるのは、失敗を打った本人の端末に
-	# 見せるためで、ifconfig alias は冪等なので二重に張っても害はない。
-	# bootstrap が失敗していてもこの段は走らせる: LaunchDaemon が入って
-	# いなくても、その場で使える状態にはしておく方が親切であり、install を
-	# 打ち直す妨げにもならない（張り直しは冪等）。
+	# 設定済みのアドレスを今この場で張る。plist は RunAtLoad なので bootstrap した時点で
+	# daemon も走っているが、あちらの出力は log にしか出ない。同じことをここでもう一度
+	# やるのは、失敗を打った本人の端末に見せるためで、ifconfig alias は冪等なので二重に
+	# 張っても害はない。
 	local addr count=0
 	while IFS= read -r addr; do
 		[ -n "$addr" ] || continue
@@ -1009,11 +848,6 @@ cmd_add() {
 	local addr="$1"
 	shift
 
-	# 検証は全部先に済ませる。特権操作を始めてから 2 つ目のホスト名で
-	# 弾かれると、alias だけ張られて /etc/hosts は元のまま、という中途半端な
-	# 状態が残る。sudo を個々の操作に付ける形にしているのは、この「検証は
-	# 一般ユーザー権限、変更は最小限の特権」の順序を書けるようにするため
-	# でもある。
 	_check_addr "$addr" || exit 1
 	local n
 	for n in "$@"; do
@@ -1022,15 +856,8 @@ cmd_add() {
 
 	[ -f "$CONF" ] || _die "no ${CONF}. Run 'karakuri-loopback install' first"
 
-	# 読むものは全部、特権操作に入る前に写しへ取る。以降このコマンドが
-	# 見る「設定ファイルの中身」と「/etc/hosts の中身」はこの 2 枚だけで、
-	# 実物をもう一度読むのは被せる直前の突合だけである。
 	_conf_snapshot
 
-	# /etc/hosts の側で弾かれる条件（同じ名前が別のアドレスに載っている）も、
-	# 特権操作に入る前にここで見ておく。alias を張った後で弾くと、
-	# 「アドレスだけ張られて名前は付いていない」という中途半端な状態が
-	# 残る。検査は前へ、変更は後ろへ。この検査はここにしか無い。
 	local bounds b e old new
 	if [ "$#" -gt 0 ]; then
 		_hosts_snapshot
@@ -1051,10 +878,8 @@ cmd_add() {
 	if _conf_has "$addr" "$_csnap"; then
 		printf 'config: %s already listed in %s\n' "$addr" "$CONF"
 	else
-		# 追記するのはアドレスだけで、ホスト名は書かない。書くと
-		# `add <addr> <another-name>` のたびに古い覚え書きが残り、
-		# 設定ファイルの記述と /etc/hosts の実態がずれる。名前がどこに
-		# 割り当てられているかは /etc/hosts を見れば分かる。
+		# 追記するのはアドレスだけで、ホスト名は書かない。書くと `add <addr> <another-name>`
+		# のたびに古い覚え書きが残り、設定ファイルの記述と /etc/hosts の実態がずれる。
 		_conf_append "$addr"
 		printf 'config: added %s to %s\n' "$addr" "$CONF"
 	fi
@@ -1069,11 +894,10 @@ cmd_add() {
 
 	[ "$#" -gt 0 ] || return 0
 
-	# `local new="$(...)"` と 1 文で書かないこと。local 自身の終了コードが
-	# 代入結果を上書きしてしまい、_body_add が非ゼロを返してもここは成功に
-	# 見える（そのまま空の body で /etc/hosts を上書きする）。宣言と代入を
-	# 分ける。今の _body_add は名前の衝突では返らないが、この書き方自体は
-	# 「代入の失敗を握り潰さない」ための形なので残す。
+	# `local new="$(...)"` と 1 文で書かないこと。local 自身の終了コードが代入結果を
+	# 上書きしてしまい、_body_add が非ゼロを返してもここは成功に見える（そのまま空の
+	# body で /etc/hosts を上書きする）。宣言と代入を分けるのは、代入の失敗を握り潰さない
+	# ための形で、今の _body_add が非ゼロを返さなくても残す。
 	new="$(_body_add "$old" "$addr" "$@")" || exit 1
 
 	if [ "$new" = "$old" ]; then
@@ -1087,16 +911,6 @@ cmd_add() {
 }
 
 # --- サブコマンド: remove -------------------------------------------------------
-# アドレスを渡したときと、ホスト名を渡したときで、消す範囲が違う。
-#
-# ホスト名で消したときに、そのアドレスを使う行が 1 つも無くなったとしても、
-# lo0 の alias と設定ファイルの行は残す。同じアドレスを別のプロジェクトが
-# 使っている（そのプロジェクトは自分の名前を /etc/hosts の外に書いている、
-# あるいは名前を使わず IP で叩いている）ことがあり得るからで、こちらから
-# 見えないだけの利用者を、こちらの都合で切ることになる。alias を消すのは
-# 利用者がアドレスを名指ししたときだけ、という規律にしておけば、
-# 「消えすぎて壊れた」ではなく「残っているものを消し忘れた」の側に
-# 倒れる。残っている alias は list ですぐ見つかり、実害も無い。
 cmd_remove() {
 	[ "$#" -eq 1 ] || usage 1
 
@@ -1117,15 +931,8 @@ _remove_addr() {
 	local addr="$1"
 	local bounds b e old new
 
-	# /etc/hosts から先に落とす。名前が残ったまま alias だけ消えると、
-	# 名前は引けるのに繋がらないという、最も紛らわしい状態になる。
-	#
-	# /etc/hosts が読めない場合は止める。元はここだけ `if [ -r ... ]` で
-	# 黙って hosts の段を飛ばしており、_remove_name（読めなければ _die）と
-	# 挙動が食い違っていた。読めない理由は分からない（マウントの事故か、
-	# 誰かがモードを変えたか）ので、分からないまま「hosts の行は消えて
-	# いないが alias と設定ファイルの行は消えた」という半端な結果を残す
-	# よりは、何もせず理由を返す方がよい。曖昧なら失敗させる、の側へ揃える。
+	# /etc/hosts から先に落とす。名前が残ったまま alias だけ消えると、名前は引けるのに
+	# 繋がらないという、最も紛らわしい状態になる。
 	_hosts_snapshot
 	bounds="$(_hosts_bounds)" || exit 1
 	b="${bounds%% *}"
@@ -1166,7 +973,6 @@ _remove_name() {
 	local name="$1"
 	local bounds b e old new owner
 
-	# 読めなければ止める（_hosts_snapshot がその場で _die する）。
 	_hosts_snapshot
 
 	bounds="$(_hosts_bounds)" || exit 1
@@ -1184,22 +990,16 @@ _remove_name() {
 	_hosts_write "$new" || exit 1
 	printf "hosts: dropped '%s' from %s (backup: %s)\n" "$name" "$HOSTS" "$HOSTS_BAK"
 
-	# 上の長いコメントのとおり、alias と設定ファイルの行はここでは消さない。
-	# 消したいなら、そう打ってもらう。
 	printf "lo0: %s is still aliased and still listed in %s — run 'karakuri-loopback remove %s' if you want the address gone too\n" "$owner" "$CONF" "$owner"
 	return 0
 }
 
 # --- サブコマンド: list ---------------------------------------------------------
-# 設定ファイル・lo0・/etc/hosts の 3 つを並べる。この 3 者はずれる:
-# 設定ファイルに足したが再起動も add もしていない、手で ifconfig を打った、
-# /etc/hosts だけ消した、のどれもが起こる。ずれていることが一目で分かる
-# ことが、このサブコマンドの目的である（だから 3 つを別々の
-# コマンドに分けない）。
+# 設定ファイル・lo0・/etc/hosts の 3 つを並べる。この 3 者はずれる: 設定ファイルに
+# 足したが再起動も add もしていない、手で ifconfig を打った、/etc/hosts だけ消した、
+# のどれもが起こる。ずれていることが一目で分かることが目的なので、3 つを別々の
+# コマンドに分けない。
 cmd_list() {
-	# 引数は取らない。install / add / remove は個数を検査しているのに
-	# ここだけ検査が無く、`list foo` が黙って無視されていた。打ち間違いを
-	# 黙って飲み込むと、利用者は「効いた」と思って別のところを疑い始める。
 	[ "$#" -eq 0 ] || usage 1
 
 	local conf_addrs="" lo_addrs=""
@@ -1222,17 +1022,6 @@ cmd_list() {
 		while IFS= read -r a; do
 			[ -n "$a" ] || continue
 
-			# 127.0.0.1 は他の行と同じ土俵に乗せない。設定ファイルは手で
-			# 編集してよいので書かれ得るが、lo0 の一覧からは（管理対象では
-			# ないので）外してあり、そのまま突き合わせると毎回
-			# 「listed but not up on lo0 — run "karakuri-loopback add 127.0.0.1"」
-			# と出る。その add は _check_addr が拒否するので、実行できない
-			# 指示を出し続けることになる。ここでは別の文言で「このツールでは
-			# 管理しない」とだけ言う。daemon 側（karakuri-loopback-aliases）も
-			# 同じ理由で同じ言い方をして読み飛ばす。
-			#
-			# 行そのものを出さない案は採らなかった: 出さないと、書いた本人は
-			# 「なぜ効かないのか」を調べる手掛かりを 1 つも得られない。
 			if [ "$a" = "127.0.0.1" ]; then
 				printf '! %s   (not managed here: it is always on lo0, so there is nothing to alias — the LaunchDaemon skips this line too. Put "127.0.0.1 <name>" straight into %s if you need the name)\n' "$a" "$HOSTS"
 				continue
@@ -1267,9 +1056,6 @@ cmd_list() {
 		return 0
 	fi
 
-	# 読むだけのコマンドだが、ここも写しから読む。実物を 3 回読む形だと、
-	# 表示している最中に他のプロセスが書けば、行番号と中身がずれた
-	# 「実在しない状態」を表示することになる。
 	_hosts_snapshot
 
 	# ここだけは bounds の失敗で止めない。list は読むだけのコマンドで、
@@ -1294,7 +1080,6 @@ cmd_list() {
 	return 0
 }
 
-# _list_contains <改行区切りのリスト> <値> — 完全一致で探す。
 _list_contains() {
 	local list="$1" want="$2" x
 	[ -n "$list" ] || return 1

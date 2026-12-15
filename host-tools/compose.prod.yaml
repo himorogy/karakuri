@@ -1,5 +1,3 @@
-# compose.prod.yaml — prod container 起動用テンプレート
-#
 # dev 側の compose 定義（devcontainer.json 経由）とは意図的に完全分離する。
 # compose の profiles を使って一枚のファイルに dev と prod を同居させると、
 # dev を起動する側の設定にも prod 鍵への参照が残ってしまう。ファイルごと
@@ -7,11 +5,9 @@
 # 状態を作れる。prod 鍵を持つシェルから誤って dev を起動する経路を構造的に
 # 塞ぐのが狙い。
 #
-# secret はここには一切書かない。broker（prod の秘匿情報を OS キーチェーン
-# 等の暗号化ストアから取り出し、dotenv 形式の KEY=value 行として stdout に
-# 出すコマンド。実装は差し替え可能）の出力を `docker compose run -T` の
-# stdin へパイプし、prod-entrypoint.sh がコンテナ内 tmpfs (/run/secrets) へ
-# 書く。呼び出し側は prod-run.sh を使うこと。
+# secret はここには一切書かない。broker の出力を `docker compose run -T` の
+# stdin へパイプし、prod-entrypoint.sh がコンテナ内 tmpfs (/run/secrets) へ書く。
+# 呼び出し側は prod-run.sh を使う。
 #
 # プロジェクト固有の値（プロジェクト名・リポジトリ URL）はここに焼き込まない。
 # この一枚は複数のリポジトリへそのままコピーして使う配布テンプレートであり、
@@ -21,9 +17,6 @@
 
 services:
   prod:
-    # プレースホルダ。このままでは digest が実在しないため pull に失敗し、
-    # 使う前に必ず実際の digest へ置き換える必要がある（差し替え忘れが
-    # 「起動失敗」という分かりやすい形で顕在化する）。
     # タグではなく digest pin にする理由: タグは後から指すコミットを
     # 変えられる。この構成は「prod が実行するものは明示された ref から
     # 復元される」ことを守ろうとしており、prod が動かすイメージの中身は
