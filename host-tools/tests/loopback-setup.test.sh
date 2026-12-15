@@ -1117,15 +1117,15 @@ esac
 # ==============================================================================
 
 # --- 非 macOS ではサブコマンドを問わず、何も変更せず 0 で終わる ------------------
-# 対応 OS は macOS と Windows(Git Bash) の 2 つで、非 Darwin は Windows だけに
-# なる。lo0 alias も /etc/hosts の管理ブロックも macOS 固有の迂回策で、
+# 実装は非 Darwin を Windows とみなす。lo0 alias も /etc/hosts の管理ブロック
+# も macOS 固有の迂回策で、
 # Windows では張る意味も書き換える意味も無い（Git Bash の /etc/hosts は
 # Windows の名前解決に使われない）ため、判定を通った時点で即終了する。
 # サブコマンドの解釈より前で止まることを、未知のサブコマンドと引数無しの
 # 2 通りでも確かめる。
 #
-# 実装の判定は「Darwin かどうか」の二値なので Linux でも通るが、対応 OS と
-# 宣言した Windows(Git Bash) の uname 出力（MINGW64_NT-* 系）でも同じ主張を
+# 実装の判定は「Darwin かどうか」の二値なので Linux でも通るが、実測している
+# Windows(Git Bash) の uname 出力（MINGW64_NT-* 系）でも同じ主張を
 # 通しておく。
 echo "non-macOS makes no changes for any subcommand, known or not"
 

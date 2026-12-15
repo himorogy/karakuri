@@ -73,9 +73,9 @@ HOSTS_BAK="/etc/hosts.karakuri.bak"
 # CONF_DIR を変えたときに置き去りにならないようにするため。
 CONF_BAK="${CONF}.bak"
 
-# 対応 OS は macOS と Windows(Git Bash) の 2 つで、Linux は対象にしない
-# （host-tools/README.md）。非対応の Linux を含めないので、
-# 「Darwin かどうか」の二値だけで足り、非 Darwin は Windows だけになる。
+# 判定は Darwin かどうかの二値で、非 Darwin を Windows とみなしている。
+# Linux ではこの前提が成り立たず、/etc/hosts が名前解決に効くのに管理
+# ブロックが書かれない（host-tools/README.md の既知の制限）。
 #
 # lo0 の alias と、それに依存する /etc/hosts の管理ブロックは macOS 固有の
 # 迂回策である。Windows は 127.0.0.0/8 全体を最初から bind でき、Git Bash の
