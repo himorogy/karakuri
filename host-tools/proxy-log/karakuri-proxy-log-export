@@ -1,25 +1,17 @@
 #!/usr/bin/env bash
 #
-# karakuri-proxy-log-export — egress-proxy のアクセスログをホストの保管庫へ
-# 書き出す。proxy-log-setup.sh の install がこのファイルを
-# ~/.local/libexec/karakuri/ へ複製し、LaunchAgent が1時間ごとに
-# `--scheduled` 付きでこれを呼び、または `proxy-log-setup.sh run` が
-# `--scheduled` なしで手動でこれを直接実行する。
+# 対象は label karakuri.egress-log を持つ named volume である。squid の access_log は
+# images/egress-proxy/squid.conf が /etc/squid/squid.conf に焼き込んでおり、コンテナ
+# 内のパスは常に /var/log/squid/access.log（compose 側はそこへ named volume を
+# mount する契約——.devcontainer/docker-compose.yaml と
+# images/devcontainer-base/examples/docker-compose.yaml の両方がこの規約を守って
+# いる）。このパスはプロジェクトごとに変わらないので、発見ではなく固定値として扱う。
 #
-# 対象は label karakuri.egress-log を持つ named volume である。squid の
-# access_log は images/egress-proxy/squid.conf が /etc/squid/squid.conf に
-# 焼き込んでおり、コンテナ内のパスは常に /var/log/squid/access.log
-# （compose 側はそこへ named volume を mount する契約——
-# .devcontainer/docker-compose.yaml と雛形 examples/docker-compose.yaml の
-# 両方がこの規約を守っている）。このパスはプロジェクトごとに変わらないので、
-# 発見ではなく固定値として扱う。
-#
-# 同じボリュームを ro で mount している別のコンテナ（dev）が同時に走って
-# いることがある。`docker ps --filter volume=<vol>` はそれも返すので、
-# 「このボリュームを mount している実行中のコンテナ」の中から
-# /var/log/squid を持つものだけを実際の書き手として選ぶ
-# （_find_proxy_container）。dev 側の mount 先は別パスなので、このパスが
-# 無いコンテナは squid ではないと分かる。
+# 同じボリュームを ro で mount している別のコンテナ（dev）が同時に走っていることが
+# ある。`docker ps --filter volume=<vol>` はそれも返すので、「このボリュームを mount
+# している実行中のコンテナ」の中から /var/log/squid を持つものだけを実際の書き手と
+# して選ぶ（_find_proxy_container）。dev 側の mount 先は別パスなので、このパスが無い
+# コンテナは squid ではないと分かる。
 
 set -uo pipefail
 
@@ -57,9 +49,8 @@ _err() {
 	printf 'karakuri-proxy-log-export: %s\n' "$1" >&2
 }
 
-# _list_contains <改行区切りのリスト> <値> — 完全一致で探す。
-# host-tools/loopback-setup.sh の同名ヘルパと同じ規律（部分一致による
-# コンテナ ID の誤判定を避ける）。
+# _list_contains <改行区切りのリスト> <値> — 完全一致で探す（部分一致によるコンテナ
+# ID の誤判定を避ける。host-tools/loopback-setup.sh の同名ヘルパと同じ規律）。
 _list_contains() {
 	local list="$1" want="$2" x
 	[ -n "$list" ] || return 1
@@ -88,12 +79,11 @@ _dexec() {
 }
 
 # _signal_rotate <cid> — squid に新しい access.log を開き直させる。
-# egress-proxy のイメージは `ENTRYPOINT ["squid", "-N", ...]` で squid を
-# コンテナの PID 1 として動かしており、`squid -k rotate` は pid ファイルの
-# 値が 1 になるため `Bad PID file ... unreasonably small PID value: 1` で
-# 拒否される（ホストでの検収で実測）。`squid -k rotate` がしているのは
-# squid の pid へ SIGUSR1 を送ることだけなので、PID 1 へ直接送る。これで
-# squid が新しい access.log を開き直すことも同じ検収で実測した。
+# egress-proxy のイメージは squid をコンテナの PID 1 として動かしており、
+# `squid -k rotate` は pid ファイルの値が 1 になるため `Bad PID file ...
+# unreasonably small PID value: 1` で拒否される（ホストでの検収で実測）。
+# `squid -k rotate` がしているのは squid の pid へ SIGUSR1 を送ることだけなので、
+# PID 1 へ直接送る。
 _signal_rotate() {
 	local cid="$1"
 	"$DOCKER_BIN" kill --signal=USR1 "$cid" >/dev/null 2>&1
@@ -127,16 +117,15 @@ _dir_state() {
 }
 
 # _find_proxy_container <vol> — 見つかれば標準出力に cid を出して 0 を返す。
-# 見つからない場合の終了コードは2種に分ける。
-#   2: このボリュームを mount している実行中のコンテナを `docker ps` で
-#      確認でき、その全てについて SQUID_LOG_DIR の有無も確認できて、
-#      どれも持っていないと確定した（書き手がいないと確定した）
-#   1: `docker ps` 自体が失敗した、またはどれかのコンテナで有無を
-#      確認できなかった——書き手がいないとは確定できない
-# ここを終了コードだけの二値（見つかった/見つからない）にすると、呼び出し元
-# は「確定して書き手がいない」と「確認できなかった」を区別できず、後者を
-# 停止中の手順に回してしまう。停止中の手順は稼働中の squid の access.log を
-# 読んで rm しうるので、これは行の消失につながる。
+# 見つからない場合の終了コードは 2 種に分ける。
+#   2: このボリュームを mount している実行中のコンテナを `docker ps` で確認でき、
+#      その全てについて SQUID_LOG_DIR の有無も確認できて、どれも持っていないと
+#      確定した（書き手がいないと確定した）
+#   1: `docker ps` 自体が失敗した、またはどれかのコンテナで有無を確認できなかった
+#      ——書き手がいないとは確定できない
+# 二値（見つかった/見つからない）にすると、呼び出し元は「確定して書き手がいない」と
+# 「確認できなかった」を区別できず、後者を停止中の手順に回してしまう。停止中の手順は
+# 稼働中の squid の access.log を読んで rm しうるので、行の消失につながる。
 _find_proxy_container() {
 	local vol="$1" cid ids rc state ambiguous=0
 
@@ -163,11 +152,10 @@ _find_proxy_container() {
 	return 2
 }
 
-# _wait_for_present <cid> <path> — rotate（SIGUSR1）はシグナルを送って戻る
-# だけで、squid が実際に新しいファイルを開き直すまでには間がありうる。
-# 開き直したと確かめる前に退避ファイルを読んで消すと、開き直すまでに来た
-# 行を失う。短い上限つきで present になるまで待ち、上限に達したら非ゼロで
-# 返す（_flush_file の同じ衝突待ちと同じ形）。
+# _wait_for_present <cid> <path> — rotate（SIGUSR1）はシグナルを送って戻るだけで、
+# squid が実際に新しいファイルを開き直すまでには間がありうる。開き直したと確かめる
+# 前に退避ファイルを読んで消すと、開き直すまでに来た行を失う。短い上限つきで present
+# になるまで待ち、上限に達したら非ゼロで返す。
 _wait_for_present() {
 	local cid="$1" path="$2" attempt=0
 	while :; do
@@ -180,9 +168,9 @@ _wait_for_present() {
 	done
 }
 
-# _flush_file <cid> <コンテナ内のパス> <project> — ファイルが無ければ
-# 何もせず 0 行として成功で返る（前回の退避が残っていない通常の場合）。
-# 標準出力に書き出した行数を出す。
+# _flush_file <cid> <コンテナ内のパス> <project> — 標準出力に書き出した行数を出す。
+# ファイルが無ければ何もせず 0 行として成功で返る（前回の退避が残っていない通常の
+# 場合）。
 _flush_file() {
 	local cid="$1" path="$2" project="$3"
 	local tmp dest ts attempt=0 lines state
@@ -195,9 +183,9 @@ _flush_file() {
 		;;
 	present) ;;
 	*)
-		# 確かめられない（docker exec 自体が失敗した場合を含む）ときに
-		# 「無い」側へ倒すと、実際には残っている退避ファイルを後続の
-		# mv が上書きして行を失う。確かめられないなら進まず失敗で返す。
+		# 確かめられない（docker exec 自体が失敗した場合を含む）ときに「無い」側へ倒すと、
+		# 実際には残っている退避ファイルを後続の mv が上書きして行を失う。確かめられない
+		# なら進まず失敗で返す。
 		return 1
 		;;
 	esac
@@ -237,12 +225,11 @@ _flush_file() {
 	rm -f "$tmp"
 
 	if ! _dexec "$cid" "rm -f '${path}'" >/dev/null 2>&1; then
-		# docker exec は、コンテナとの接続が切れると、中の rm が実際には
-		# 効いていても非ゼロを返しうる。ここで $dest を無条件に消すと、
-		# 退避ファイルが本当に消えていた場合に、今回の行が保管庫にも
-		# 退避ファイルにも残らず永久に失われる——行を失うより、次の実行で
-		# 同じ行が重複する方を受け入れる。rm の成否を _file_state で
-		# 確かめ直し、三つの場合で扱いを分ける。
+		# docker exec は、コンテナとの接続が切れると、中の rm が実際には効いていても
+		# 非ゼロを返しうる。ここで $dest を無条件に消すと、退避ファイルが本当に消えていた
+		# 場合に今回の行が保管庫にも退避ファイルにも残らず永久に失われる——行を失うより、
+		# 次の実行で同じ行が重複する方を受け入れる。rm の成否を _file_state で確かめ直し、
+		# 三つの場合で扱いを分ける。
 		case "$(_file_state "$cid" "$path")" in
 		present)
 			# 残っていると確認できた。次回の実行がそれを拾って書き出す
@@ -269,22 +256,18 @@ _flush_file() {
 	return 0
 }
 
-# _process_running <vol> <project> — squid の書き手がいないと確定した場合
-# だけ 2 を返し、呼び出し元が停止中のコンテナの手順（_process_stopped）へ
-# 進む。書き手が見つかったが退避・rotate・書き出しのいずれかに失敗した場合、
-# および書き手がいるかどうか自体を確定できなかった場合（_find_proxy_container
-# の 1）は 1 を返す——どちらも「このボリュームには書き手がいない」が確定して
-# いないので、呼び出し元は停止中の手順へは進まない（停止中のコンテナの
-# access.log を読んで rm すれば、稼働中の squid が今も書いている行を
-# 失うことになる）。
+# _process_running <vol> <project> — squid の書き手がいないと確定した場合だけ 2 を
+# 返し、呼び出し元が停止中のコンテナの手順（_process_stopped）へ進む。書き手が
+# 見つかったが退避・rotate・書き出しのいずれかに失敗した場合、および書き手がいるか
+# どうか自体を確定できなかった場合（_find_proxy_container の 1）は 1 を返す。どちら
+# も「このボリュームには書き手がいない」が確定していないので、停止中の手順へは
+# 進まない（停止中のコンテナの access.log を読んで rm すれば、稼働中の squid が今も
+# 書いている行を失うことになる）。
 _process_running() {
 	local vol="$1" project="$2" cid leftover_lines lines find_rc stash_path access_path
 
 	cid="$(_find_proxy_container "$vol")"
 	find_rc=$?
-	# find_rc の 2 だけが「書き手がいないと確定した」。0 以外かつ 2 以外
-	# （1：確認できなかった）は確定していないので、呼び出し元を停止中の
-	# 手順へ進ませない——1 のまま return して export-failed にする。
 	if [ "$find_rc" -eq 2 ]; then
 		return 2
 	elif [ "$find_rc" -ne 0 ]; then
@@ -294,18 +277,17 @@ _process_running() {
 	stash_path="${SQUID_LOG_DIR}/${STASH_NAME}"
 	access_path="${SQUID_LOG_DIR}/access.log"
 
-	# 前回の実行が書き出しの途中で失敗して退避ファイルが残っていれば、
-	# 新しい退避を作る前にそれを先に書き出す（固定名なので、先に片付け
-	# ないと今回の退避で上書きしてしまう）。その行数も今回の書き出し分
-	# なので、最後に今回の退避の行数と合算して報告する。
+	# 前回の実行が書き出しの途中で失敗して退避ファイルが残っていれば、新しい退避を
+	# 作る前にそれを先に書き出す（固定名なので、先に片付けないと今回の退避で上書きして
+	# しまう）。その行数も今回の書き出し分なので、最後に今回の退避の行数と合算して
+	# 報告する。
 	#
-	# ただし、前回の mv（access.log → 退避ファイル）は docker exec の
-	# 報告とは裏腹に実際には効いていたかもしれない。そのときは squid が
-	# 今もこの名前のファイルへ書き続けている可能性があり、ここで読んで
-	# rm すると、squid が開き直すまでの間の書き込みが unlink された
-	# inode へ向かい失われる。退避ファイルが present なら、読む前に
-	# 必ず rotate を送って squid を新しい access.log へ切り替えさせ、
-	# 実際に開き直したと確かめてから読む。
+	# ただし、前回の mv（access.log → 退避ファイル）は docker exec の報告とは裏腹に
+	# 実際には効いていたかもしれない。そのときは squid が今もこの名前のファイルへ書き
+	# 続けている可能性があり、ここで読んで rm すると、squid が開き直すまでの間の書き込み
+	# が unlink された inode へ向かい失われる。退避ファイルが present なら、読む前に
+	# 必ず rotate を送って squid を新しい access.log へ切り替えさせ、実際に開き直した
+	# と確かめてから読む。
 	case "$(_file_state "$cid" "$stash_path")" in
 	present)
 		_signal_rotate "$cid" || return 1
@@ -313,13 +295,9 @@ _process_running() {
 		;;
 	absent) ;;
 	*)
-		# 確かめられない（docker exec 自体が失敗した場合を含む）ときに
-		# このまま _flush_file へ進むと、そちらの確かめ直しで present が
-		# 返った場合に rotate を送らないまま読んで rm することになる。
-		# 前回の mv が報告とは裏腹に実際には効いていた状態（squid が
-		# まだこの名前のファイルへ書いている）だと、以後の書き込みが
-		# unlink された inode へ向かい、squid の再起動まで失われ続ける。
-		# 確かめられないなら進まず失敗で返す。
+		# 確かめられない（docker exec 自体が失敗した場合を含む）ときは進まず失敗で返す。
+		# このまま _flush_file へ進むと、そちらの確かめ直しで present が返った場合に rotate
+		# を送らないまま読んで rm することになり、上と同じ理由で以後の書き込みが失われる。
 		return 1
 		;;
 	esac
@@ -328,13 +306,12 @@ _process_running() {
 	_dexec "$cid" "mv '${access_path}' '${stash_path}'" >/dev/null 2>&1 || return 1
 
 	if ! _signal_rotate "$cid"; then
-		# 失敗の報告を信じて mv を打ち消す前に access.log の有無を確かめる。
-		# rotate も docker 自身の報告とは裏腹に実際には効いていることが
-		# あり、そのときは access.log が新しく存在する。それを確かめずに
-		# 退避ファイルを書き戻すと、rotate 後に squid が書いた分をその場で
-		# 上書きし、次の rotate までの行を消す。absent と確かめられた
-		# ときだけ書き戻す——present か unknown なら戻さず、次回の実行の
-		# 「残っている退避ファイル」の手順（上記）に委ねる。
+		# 失敗の報告を信じて mv を打ち消す前に access.log の有無を確かめる。rotate も
+		# docker 自身の報告とは裏腹に実際には効いていることがあり、そのときは access.log が
+		# 新しく存在する。それを確かめずに退避ファイルを書き戻すと、rotate 後に squid が
+		# 書いた分をその場で上書きし、次の rotate までの行を消す。absent と確かめられた
+		# ときだけ書き戻す——present か unknown なら戻さず、次回の実行の「残っている退避
+		# ファイル」の手順（上記）に委ねる。
 		case "$(_file_state "$cid" "$access_path")" in
 		absent)
 			_dexec "$cid" "mv '${stash_path}' '${access_path}'" >/dev/null 2>&1 || true
@@ -342,8 +319,7 @@ _process_running() {
 		esac
 		return 1
 	fi
-	# 失敗の報告を信じて mv を打ち消す前に… と同じ理由で、成功の報告を
-	# 信じて即座に読むこともしない——シグナルを送って戻るのと、squid が
+	# 成功の報告を信じて即座に読むこともしない——シグナルを送って戻るのと、squid が
 	# 実際に開き直すのとの間には間がありうる。
 	_wait_for_present "$cid" "$access_path" || return 1
 
@@ -352,34 +328,26 @@ _process_running() {
 	return 0
 }
 
-# _process_stopped <vol> <project> — 使い捨てコンテナの mount 先はこちらが
-# 選ぶ（常に SQUID_LOG_DIR）ので、元のコンテナが squid だったかは問わない
-# ——sh / cat / rm があれば足りる。
+# _process_stopped <vol> <project> — 使い捨てコンテナの mount 先はこちらが選ぶ
+# （常に SQUID_LOG_DIR）ので、元のコンテナが squid だったかは問わない——sh / cat /
+# rm があれば足りる。
 #
-# 読めるコンテナが無いと確認できた場合（ps と ps -a が両方成功して停止中の
-# コンテナが無い、または inspect が成功してイメージが空）は 2 を返す——
-# これは _process_running の 2 と同じ「書き出す対象が無い」を表し、
-# 呼び出し元はこれを no-container として記録する。ps・ps -a・inspect・
-# docker run 自体が失敗した場合、および見つけたコンテナからの読み出しに
-# 失敗した場合は 1 を返す。docker run の失敗はイメージを特定できている
-# （直前の inspect が確かめている）ので「読めるコンテナが無い」には
-# 当たらない——docker の操作が失敗したと分かっている場合を、別の想定内の
-# 状態に読み替えない。これらを main_run 側で区別しないと、
-# docker 自身の不調や退避ファイルを読めなかった実際の失敗が「読めるコンテナ
-# が無い」という想定内の状態として誤って記録される。
+# 読めるコンテナが無いと確認できた場合（ps と ps -a が両方成功して停止中のコンテナ
+# が無い、または inspect が成功してイメージが空）は 2 を返す。これは
+# _process_running の 2 と同じ「書き出す対象が無い」を表し、呼び出し元はこれを
+# no-container として記録する。ps・ps -a・inspect・docker run 自体が失敗した場合、
+# および見つけたコンテナからの読み出しに失敗した場合は 1 を返す。docker 自身の不調
+# や読み出しの失敗を「読めるコンテナが無い」という想定内の状態に読み替えると、
+# 不調が良性として埋もれる。
 _process_stopped() {
 	local vol="$1" project="$2"
 	local running_ids all_ids stopped_ids cid img twcid leftover_lines lines stash_rc=0 rc=0
 	local running_rc all_rc img_rc run_rc
 
-	# ps（実行中）・ps -a（全て）・inspect のいずれかが失敗したら、その
-	# 旨を区別せず return 2（no-container）にはしない。no-container は
-	# 「compose down 後でボリュームを mount しているコンテナが無い」
-	# という想定内の状態として監査側が読む約束なので、docker 自身の
-	# 不調をそこに読み替えると不調が良性として埋もれる。特に ps（実行中）
-	# が失敗すると、実行中のコンテナ（dev など）が停止中として数えられ、
-	# 使い捨てコンテナ経由で read + rm されてしまう——稼働中のコンテナが
-	# 書いているファイルを横から消すのと同じ危険がある。
+	# ps（実行中）・ps -a・inspect のいずれかが失敗したら return 2（no-container）
+	# にはしない（上記）。特に ps（実行中）が失敗すると、実行中のコンテナ（dev など）が
+	# 停止中として数えられ、使い捨てコンテナ経由で read + rm されてしまう——稼働中の
+	# コンテナが書いているファイルを横から消すのと同じ危険がある。
 	running_ids="$("$DOCKER_BIN" ps --filter "volume=${vol}" --format '{{.ID}}' 2>/dev/null)"
 	running_rc=$?
 	all_ids="$("$DOCKER_BIN" ps -a --filter "volume=${vol}" --format '{{.ID}}' 2>/dev/null)"
@@ -396,9 +364,9 @@ _process_stopped() {
 }${cid}"
 	done <<<"$all_ids"
 
-	# どのコンテナもこのボリュームを mount していない（docker compose
-	# down でコンテナごと消えた）。イメージを特定できないので書き出さない。
-	# ps は確認できているので、ここは no-container で正しい。
+	# どのコンテナもこのボリュームを mount していない（docker compose down でコンテナ
+	# ごと消えた）。イメージを特定できないので書き出さない。ps は確認できているので、
+	# ここは no-container で正しい。
 	[ -n "$stopped_ids" ] || return 2
 
 	cid="$(printf '%s\n' "$stopped_ids" | head -n1)"
@@ -411,27 +379,23 @@ _process_stopped() {
 		-v "${vol}:${SQUID_LOG_DIR}" "$img" -c 'trap : TERM; sleep 600' 2>/dev/null)"
 	run_rc=$?
 	if [ "$run_rc" -ne 0 ] || [ -z "$twcid" ]; then
-		# イメージは特定できている（直前の inspect が確かめている）ので、
-		# ここは「読めるコンテナが無い」ではなく docker run 自体の失敗で
-		# ある。失敗と分かっている操作を no-container（想定内の状態）に
-		# 読み替えない。twcid が返っていれば（出力はあるが終了コードが
-		# 非ゼロ、のような食い違い）片付けてから失敗で返す。
+		# docker run 自体の失敗なので、no-container（想定内の状態）には読み替えない。
+		# twcid が返っていれば（出力はあるが終了コードが非ゼロ、のような食い違い）片付けて
+		# から失敗で返す。
 		[ -z "$twcid" ] || "$DOCKER_BIN" rm -f "$twcid" >/dev/null 2>&1 || true
 		return 1
 	fi
 
-	# 停止中の経路にも書き手はいないので、退避ファイルの行数も今回の分と
-	# して合算する（稼働中の経路と同じ理由。上の _process_running を参照）。
-	# どちらかの読み出しが失敗したら、使い捨てコンテナを片付けたうえで
-	# 失敗として返す——退避ファイルの書き出し失敗を握りつぶして result=ok
-	# にしない。
+	# 停止中の経路にも書き手はいないので、退避ファイルの行数も今回の分として合算する
+	# （稼働中の経路と同じ理由）。どちらかの読み出しが失敗したら、使い捨てコンテナを
+	# 片付けたうえで失敗として返す——退避ファイルの書き出し失敗を握りつぶして
+	# result=ok にしない。
 	leftover_lines="$(_flush_file "$twcid" "${SQUID_LOG_DIR}/${STASH_NAME}" "$project")" || stash_rc=1
 	if [ "$stash_rc" -ne 0 ]; then
-		# 退避ファイルの書き出しに失敗したまま access.log も書き出すと、
-		# 保管庫のファイル名（書き出した時刻）の順序と、行が実際に書かれた
-		# 時刻の順序が前後する——退避ファイルの方が古い行を持つはずなのに、
-		# 失敗で後回しにする分、ファイル名は access.log 側より後になる。
-		# 退避ファイルを諦めるときは access.log の書き出しも行わない。
+		# 退避ファイルの書き出しに失敗したまま access.log も書き出すと、保管庫のファイル名
+		# （書き出した時刻）の順序と、行が実際に書かれた時刻の順序が前後する——退避ファイル
+		# の方が古い行を持つはずなのに、ファイル名は access.log 側より後になる。退避ファイル
+		# を諦めるときは access.log の書き出しも行わない。
 		"$DOCKER_BIN" rm -f "$twcid" >/dev/null 2>&1 || true
 		return 1
 	fi
@@ -462,15 +426,12 @@ _epoch_from_ts() {
 		date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$iso" +%s 2>/dev/null
 }
 
-# _epoch_from_iso <ISO 8601 UTC> — 状態ファイルの run_start（_write_status と
-# 同じ書式）を epoch へ変換する。
 _epoch_from_iso() {
 	local iso="$1"
 	date -u -d "$iso" +%s 2>/dev/null ||
 		date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$iso" +%s 2>/dev/null
 }
 
-# _status_value <key> — 状態ファイルから key=value の行を1つ読む。
 _status_value() {
 	local key="$1" line
 	[ -r "$STATUS_FILE" ] || return 1
@@ -479,10 +440,6 @@ _status_value() {
 	printf '%s\n' "${line#*=}"
 }
 
-# _scheduled_run_is_not_due — スケジュール実行（--scheduled）だけが呼ぶ。
-# 状態ファイルが読めない・解釈できない場合は、いずれも「まだ早い」側では
-# なく書き出しへ進む側に倒す——読めない側を「まだ早い」に倒すと、壊れた
-# 状態ファイルのまま書き出しが永久に止まる経路を作ってしまう。
 _scheduled_run_is_not_due() {
 	local result run_start run_epoch now_epoch elapsed
 	result="$(_status_value result)" || return 1
@@ -496,10 +453,9 @@ _scheduled_run_is_not_due() {
 	now_epoch="$(_now_epoch)"
 	[ "$run_epoch" -le "$now_epoch" ] || return 1
 	elapsed=$((now_epoch - run_epoch))
-	# 10# を付けて10進として読む。付けないと先頭0を8進として読み、08・09
-	# は無効な8進数として算術エラーになり、010 は黙って8として扱われる
-	# （install は先頭0の値をそもそも拒否するが、ここでも同じ読み方の
-	# ずれを踏まないための防御）。
+	# 10# を付けて 10 進として読む。付けないと先頭 0 を 8 進として読み、08・09 は無効な
+	# 8 進数として算術エラーになり、010 は黙って 8 として扱われる（install は先頭 0 の
+	# 値を拒否するが、ここでも同じ読み方のずれを踏まないための防御）。
 	[ "$elapsed" -lt "$((10#$INTERVAL_HOURS * 3600))" ]
 }
 
@@ -557,8 +513,6 @@ main_run() {
 
 	start_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-	# Docker 不在は、失敗ではなく書き出しを行わなかった回として扱う。だから
-	# 状態ファイルには触れない。
 	if ! "$DOCKER_BIN" version >/dev/null 2>&1; then
 		_err "cannot reach docker"
 		[ "$scheduled" -eq 1 ] && return 0
@@ -567,12 +521,11 @@ main_run() {
 
 	local __vols __vol __vals=() __names=() __val_rcs=() __vols_rc
 
-	# docker version が通っても、個々の呼び出しは接続断などで単発に失敗
-	# しうる。ここで失敗すると「対象のボリュームが無かった」のか「列挙
-	# できなかった」のかが空の出力からは区別できず、後者を前者として
-	# 進めると、本来処理すべきボリュームを一つも処理しないまま result=ok
-	# を書くことになる——docker 自身が失敗した場合は version の失敗と
-	# 同じ扱いにする。
+	# docker version が通っても、個々の呼び出しは接続断などで単発に失敗しうる。一覧の
+	# 取得に失敗したとき、空の出力からは「対象のボリュームが無かった」のか「列挙できな
+	# かった」のかが区別できず、後者を前者として進めると、本来処理すべきボリュームを
+	# 一つも処理しないまま result=ok を書くことになる。version の失敗（状態ファイルに
+	# 触れない）と違い、一覧取得の失敗は failed を状態ファイルに書いて 1 で返す。
 	__vols="$(_list_labeled_volumes)"
 	__vols_rc=$?
 	if [ "$__vols_rc" -ne 0 ]; then

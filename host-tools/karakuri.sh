@@ -1,84 +1,21 @@
-# karakuri.sh — ホスト側の呼び出し規約をまとめたシェル関数ファイル
-#
-# ============================================================================
-# これは source して使うファイルであって、実行するファイルではない。
-# 利用側の .zshrc / .bashrc に 1 行だけ書く:
+# source して使う関数ファイル。実行するファイルではない。
+# 利用側の .zshrc / .bashrc に 1 行書く:
 #
 #   . ~/.config/karakuri/host-tools/karakuri.sh
 #
-# 置き場所は dev container へ bind mount される workspace の外にすること。
-# workspace はホストに bind mount されているため、そこへ置くと dev
-# container の中で常駐する LLM エージェントがこのファイルを書き換えられる。
-# ここで組み立てているのは broker（鍵の取り出し）の呼び出しと prod の起動
-# そのものなので、書き換えられれば「鍵を別の場所へ複製してから正規 broker を
-# 呼ぶ」も「別のイメージで prod を起動する」も仕込める。broker と起動
-# スクリプトをホストの固定パスへ置く理由（それぞれの冒頭に書いてある）が、
-# その呼び出し規約であるこのファイルにもそのまま当たる。
-# ============================================================================
+# 置き場所の理由は host-tools/README.md「これは何か」。
+# 関数の一覧と環境変数の説明・現在値は karakuri-help が出す。
 #
-# なぜ関数ファイルなのか: ここに入っているものは、broker の項目名の付け方・
-# compose project 名の付け方・対話 prod 作業の二段構え・port forwarding の
-# ControlPath の規約と、どれも karakuri 側が決めた規約である。規約を決めた
-# 側が呼び出しも配れば、利用者の .zshrc へ規約を書き写す必要がなくなり、
-# 規約が変わったときに追随すべき場所が一箇所で済む。
-#
-# 逆に、環境そのもの（bw の在処・org 名・compose ファイルの配置先）は
+# 関数ファイルにしてあるのは、broker の項目名・compose project 名・対話 prod の
+# 二段構え・port forwarding の ControlPath の規約を決めた側が呼び出しも配れば、
+# 利用者の .zshrc へ規約を写さずに済み、規約が変わったときの追随先が一箇所で
+# 済むため。環境そのもの（bw の在処・org 名・compose ファイルの配置先）は
 # karakuri からは決められないので、環境変数として利用側に残す。
 #
-# --- 環境変数 -----------------------------------------------------------------
-#
-#   KARAKURI_BW_BIN        bw 実行ファイルの絶対パス。未設定なら broker 側の
-#                          既定（PATH 解決）に任せる
-#   KARAKURI_ORG           GitHub org の既定値。<org>/<repo> の org を省いた
-#                          ときに補われる
-#   KARAKURI_PROD_COMPOSE  全プロジェクトで 1 枚を共有する compose.prod.yaml の
-#                          配置先。KARAKURI_PROD_COMPOSE_DIR が設定されている
-#                          ときは使われない
-#   KARAKURI_PROD_COMPOSE_DIR
-#                          プロジェクトごとの compose ファイルを集めた
-#                          ディレクトリ。使うのは <repo>.yaml（無ければ
-#                          <repo>.yml）。KARAKURI_PROD_COMPOSE より優先される。
-#                          prod 系の関数は、この 2 つのどちらかが要る
-#   KARAKURI_PROD_INSTALL  タスクの前に走らせる install コマンド。
-#                          既定は `pnpm install --frozen-lockfile`。
-#                          空文字を設定すると install 段を省く
-#   KARAKURI_PROD_RUN      タスク名の前に置くコマンド。既定は `pnpm`
-#                          （`npm run` / `make` などに差し替えられる）
-#   KARAKURI_TOOL_DIR      prod-run.sh / dev-inject.sh / broker を探す
-#                          ディレクトリ。既定はこのファイルが置かれている
-#                          ディレクトリで、見つからなければ PATH を引く。
-#                          通常は設定しなくてよい（既に値があれば source
-#                          しても上書きしないので、置き場所を変えたときは
-#                          シェルを開き直すか、unset してから source し直す）
-#
-# --- 提供する関数 ---------------------------------------------------------------
-#
-#   karakuri-port-forward <host>                    port forwarding を張り直す
-#   karakuri-loopback <install|add|remove|list> [args...]   /etc/hosts と loopback alias の設定（sudo が要る）
-#   karakuri-dock -p <compose-project> [-b <broker-key>] [-H <ssh-host>] [-s <service>] [-w <workspace>] [up]
-#                                                    dev container を使える状態にしてから入る
-#                                                    （起動 → 未注入なら注入 → port forwarding → 対話シェル）
-#   karakuri-run -b <broker-key> [-e dev|prod] -- <cmd> [args...]
-#                                                    ホストで実行するコマンドへ鍵を渡す
-#   karakuri-prod-run <org/repo> <sha> <task> [args...]
-#   karakuri-prod-base <org/repo> <sha>             対話作業の土台を起動
-#   karakuri-prod-shell <repo>                      土台へ入る
-#   karakuri-broker-command <dev|prod> <project>    broker 実行ファイルのパスを出す（差し替え点）
-#   karakuri-broker-env <dev|prod> <project>        broker へ渡す環境変数を出す（差し替え点）
-#   karakuri-help                                   この一覧と環境変数の現在値を出す
-#
-# 上の一覧は karakuri-help と読み手が違う: こちらはソースを開いた人が
-# 関数を追加・削除したときに真っ先に直す目次、karakuri-help はシェルを
-# 開いたまま（ソースを見ずに）引ける対話用の一覧で、環境変数の現在値も
-# 出す点がこちらには無い。関数を増減させたときはここと karakuri-help の
-# 両方を直すこと（2 箇所で止めているのは、この一覧はテキストの目次として
-# 見出しの直後という読みやすい位置に置きたく、実装の中に埋めると読み手が
-# 増減を追いにくくなるため）。
-#
 # 名前が長いのは、source される側が `pf` や `prod-run` のような一般的な名前を
-# 取ると利用者の既存の関数を黙って覆ってしまうため。短縮はファイル末尾の
-# alias の例を .zshrc へ写して各自で付ける（長い名前は短くできるが、先に
-# 短い名前を取られると利用者は元に戻せない）。
+# 取ると利用者の既存の関数を黙って覆ってしまうため。短縮は利用者が alias で
+# 付ける（例は host-tools/README.md「alias と設定の例」。長い名前は短くできるが、
+# 先に短い名前を取られると利用者は元に戻せない）。
 #
 # --- 実装上の規律 ---------------------------------------------------------------
 #
@@ -102,10 +39,9 @@
 #   - 秘密を自プロセスのメモリだけで保持する常駐 agent
 
 # --- このファイル自身の場所を覚える -------------------------------------------
-# prod-run.sh / dev-inject.sh / broker はこのファイルの隣に置かれている
-# （配布物として一式で来る）ことを既定とし、無ければ PATH を引く。
-# 「PATH へ追加する」「~/.local/bin へ symlink する」のどちらの置き方でも
-# 動くようにするための吸収であり、利用者にどちらかを強制しないための実装。
+# prod-run.sh / dev-inject.sh / broker は既定でこのファイルの隣（配布物として
+# 一式で来る）にあるとし、無ければ PATH を引く。「PATH へ追加する」
+# 「~/.local/bin へ symlink する」のどちらの置き方でも動くようにするため。
 #
 # 自分自身のパスの取り方がシェルで違う。bash は BASH_SOURCE、zsh は source
 # されたファイルのパスが $0 に入る。
@@ -120,10 +56,8 @@ if [ -z "${KARAKURI_TOOL_DIR:-}" ]; then
 fi
 
 # --- shims ディレクトリを PATH へ追加 -------------------------------------------
-# shims/_dotenvx を確実に解決させるため、末尾へ append する。前置きしない
-# 理由: _dotenvx は衝突しない名前なので前置きに利得が無く、利用者のコマンドを
-# 覆うリスクだけが増える。複数回 source されても重複しないよう、既に PATH に
-# 含まれていれば足さない。
+# 末尾へ足す。_dotenvx は衝突しない名前なので前置きに利得が無く、利用者の
+# コマンドを覆うリスクだけが増える。
 if [ -n "${KARAKURI_TOOL_DIR:-}" ]; then
 	_karakuri_shims_dir="${KARAKURI_TOOL_DIR}/shims"
 	case ":${PATH}:" in
@@ -140,17 +74,11 @@ fi
 
 # _karakuri_tool <name> — 実行するスクリプトの在処を stdout に出す。
 #
-# 見つからなかったときのエラーは 2 通りに分ける。「置き場所が違う」と
-# 「置いてあるが実行できない」は対処が別であり、後者を前者の文面で案内すると
-# 利用者は置き場所を疑い続けることになる。配布物が実行ビットを落とした状態で
-# 手元に届く経路は実在する (git が mode 100644 で記録していた、zip や
-# コピーの途中で剥がれた、など) ので、探索で当たったファイルは名指しして
-# chmod を示す。
-#
-# PATH 側でも実行可能であることをこちらで確かめる。シェルによっては
-# `command -v` が実行ビットの無いファイルも拾ってくるためであり、そのまま
-# 返すと呼び出し側が permission denied で落ちる。拾えたパスは「あるが
-# 実行できない」の候補として使う。
+# 実行ビットが落ちた状態で届く経路は実在する（git が mode 100644 で記録していた、
+# zip やコピーの途中で剥がれた、など）。置き場所の誤りとは対処が別なので、
+# 探索で当たったファイルを名指しして chmod を示す。
+# PATH 側でも実行可能かをこちらで確かめるのは、シェルによっては `command -v` が
+# 実行ビットの無いファイルも拾うため。
 _karakuri_tool() {
 	local candidate="" found=""
 
@@ -186,13 +114,11 @@ _karakuri_tool() {
 	return 1
 }
 
-# _karakuri_parse_repo <spec> — <org>/<repo> を割って _karakuri_org と
-# _karakuri_repo に置く。
+# _karakuri_parse_repo <spec> — 結果を _karakuri_org と _karakuri_repo に置く。
 #
-# 引数 1 個で受けるのは、位置引数を省略可能にしないため。`<org> <repo> <sha>`
-# と `<repo> <sha>` を引数の個数で見分ける形にすると、打ち損じ（引数の抜け）が
-# エラーではなく「別の解釈」になり、そのまま別のリポジトリを prod で流す。
-# スラッシュの有無なら曖昧性がない。
+# 引数 1 個で受けるのは、`<org> <repo> <sha>` と `<repo> <sha>` を個数で見分ける
+# 形にすると、引数の抜けがエラーではなく別の解釈になり、別のリポジトリを prod で
+# 流すため。スラッシュの有無なら曖昧性がない。
 _karakuri_parse_repo() {
 	_karakuri_org=""
 	_karakuri_repo=""
@@ -222,14 +148,9 @@ _karakuri_parse_repo() {
 	return 0
 }
 
-# _karakuri_plain_name <label> <value> [why] — プロジェクト名・broker
-# アイテムキーとしてそのまま使える形かを見る。`/` を含む値をそのまま compose
-# project 名やコンテナ名の一部にすると、別プロジェクトを指す名前が静かに
-# 出来上がる。
-#
-# `[why]` は呼び出し元ごとに違う「なぜ弾くか」を補うための任意の一節で、
-# 括弧に入れて出す。省略すると括弧そのものを出さない（呼び出し元にとって
-# 何の名前なのかを言い添える必要がない場合、無理に埋めない）。
+# _karakuri_plain_name <label> <value> [why] — `/` を含む値をそのまま compose
+# project 名やコンテナ名の一部にすると、別プロジェクトを指す名前が静かに出来上がる
+# ので弾く。
 _karakuri_plain_name() {
 	local why="${3:-}"
 	case "$2" in
@@ -250,12 +171,11 @@ _karakuri_plain_name() {
 }
 
 # _karakuri_split <string> — 文字列をシェルの語として割り、_karakuri_argv に
-# 置く。`KARAKURI_PROD_RUN="npm run"` のように複数語の設定を配列へ戻すため。
+# 置く（`KARAKURI_PROD_RUN="npm run"` のような複数語の設定用）。
 #
-# eval を使うのは、bash と zsh で分割の既定が違うため（zsh はパラメータ展開の
-# 結果を分割しない）。ここで割るのは利用者自身が設定した環境変数であり、
-# 外から来る文字列ではない。引用符もそのまま効くので `make -f "my file"` の
-# ような設定も書ける。
+# eval を使うのは、bash と zsh でパラメータ展開の結果の分割の既定が違う（zsh は
+# 分割しない）ため。割るのは利用者自身が設定した環境変数で、外から来る文字列では
+# ない。
 _karakuri_split() {
 	_karakuri_argv=()
 	[ -n "$1" ] || return 0
@@ -266,8 +186,6 @@ _karakuri_split() {
 	return 0
 }
 
-# _karakuri_shquote <string> — 文字列をシングルクォートで包んで stdout に出す。
-# sh -c に渡す文字列を組み立てるときに、各語をこれで包む。
 _karakuri_shquote() {
 	_karakuri_q_in="$1"
 	_karakuri_q_out=""
@@ -289,24 +207,20 @@ _karakuri_shquote() {
 }
 
 # --- broker 依存部（差し替え点） ------------------------------------------------
-# broker は差し替え可能であるというのが契約（各 broker の冒頭を参照）なので、
-# broker 固有の知識はこの 2 つの関数だけに閉じ込める。他の broker を使う
-# 利用者は、このファイルを source した後に同名の関数を再定義すればよい
-# （後から定義した方が勝つ）。他の関数はここが返すものしか見ない。
+# broker 固有の知識はこの 2 つの関数だけに閉じ込め、他の関数はここが返すものしか
+# 見ない。
 #
-# 既定は Bitwarden broker。項目名の並べ方は「共有 → 全プロジェクト共通の
-# 個人 → プロジェクト個人」で、同名の鍵は後から来た値が勝つ（取込側の挙動）。
-# つまり右にあるものほど強い。
+# 既定は Bitwarden broker。項目名の並べ方は「共有 → 全プロジェクト共通の個人 →
+# プロジェクト個人」で、同名の鍵は後から来た値が勝つ（取込側の挙動）ので、右に
+# あるものほど強い。
 
-# karakuri-broker-command <dev|prod> <project> — broker 実行ファイルのパスを
-# stdout に出す。引数は、プロジェクトごとに別の broker を使う実装のために
-# 渡してある（既定の実装は使わない）。
+# karakuri-broker-command <dev|prod> <project> — 引数は、プロジェクトごとに別の
+# broker を使う実装のために渡してある（既定の実装は使わない）。
 karakuri-broker-command() {
 	_karakuri_tool broker-bitwarden.sh
 }
 
-# karakuri-broker-env <dev|prod> <project> — broker へ渡す環境変数を
-# `NAME=VALUE` の行として stdout に出す。1 行 1 変数。
+# karakuri-broker-env <dev|prod> <project> — `NAME=VALUE` を 1 行 1 変数で出す。
 karakuri-broker-env() {
 	if [ -n "${KARAKURI_BW_BIN:-}" ]; then
 		printf 'BROKER_BW_BIN=%s\n' "$KARAKURI_BW_BIN"
@@ -331,9 +245,9 @@ karakuri-broker-env() {
 # _karakuri_broker_env_into <dev|prod> <project> — 上の出力を、呼び出し元が
 # 用意した配列 _karakuri_env へ追記する。
 #
-# 環境変数を export せずに配列へ溜めて `env` へ渡すのは、これが利用者の
-# 対話シェルの中で走るため。export すると BROKER_BW_ITEM が以降ずっと
-# 残り、次に別プロジェクトを触ったときに古い項目名が効いてしまう。
+# export せずに配列へ溜めて `env` へ渡すのは、これが利用者の対話シェルの中で走り、
+# export すると BROKER_BW_ITEM が以降ずっと残って、次に別プロジェクトを触ったとき
+# に古い項目名が効いてしまうため。
 _karakuri_broker_env_into() {
 	_karakuri_be_out="$(karakuri-broker-env "$1" "$2")" || {
 		unset _karakuri_be_out
@@ -342,9 +256,8 @@ _karakuri_broker_env_into() {
 
 	while IFS= read -r _karakuri_be_line; do
 		[ -n "$_karakuri_be_line" ] || continue
-		# `env` は `NAME=VALUE` に見えない語を「実行するコマンド」として
-		# 扱う。差し替えた broker が形式を外したときに、それが「別の
-		# コマンドの実行」になるのは危険なので、渡す前に形を確かめる。
+		# `env` は `NAME=VALUE` に見えない語を実行するコマンドとして扱う。差し替えた
+		# broker が形式を外すと別のコマンドの実行になるので、渡す前に形を確かめる。
 		case "$_karakuri_be_line" in
 		[A-Za-z_]*=*) ;;
 		*)
@@ -363,52 +276,39 @@ EOF
 }
 
 # --- port forwarding -----------------------------------------------------------
-# 渡された ssh Host 名をそのまま ssh へ渡すだけで、~/.ssh/config の書き方に
-# ついての前提は持たない。config そのものはプロジェクトごとに転送するポート
-# が違うので、ここでは生成も配布もしない。
+# ~/.ssh/config はプロジェクトごとに転送するポートが違うので、ここでは生成も
+# 配布もしない。
 
 # _karakuri_check_loopback <host> — その host の LocalForward が bind しようと
 # している 127.x のアドレスが lo0 に載っているかを、ssh を起こす前に見る。
 # 載っていないものがあれば、直し方（karakuri-loopback add）を添えて 1 を返す。
 #
-# macOS だけの問題である。Linux は 127.0.0.0/8 の全体が最初から自分宛てとして
-# bind でき、alias を足す作業自体が無い。macOS は 127.0.0.1 以外の loopback
-# アドレスを `ifconfig lo0 alias` で明示的に有効化しないと bind できず、しかも
-# それは再起動で消える。~/.ssh/config 側は ExitOnForwardFailure yes なので
-# ssh は正しく失敗するのだが、出るメッセージは
-# `bind: Can't assign requested address` で、何を直せばよいかがそこからは
-# 分からない。実際に足りないのは alias 1 本、というところまでをここで言う。
-#
-# 検査は fail open にしてある。`ssh -G` が失敗したときも、localforward の行が
-# 1 つも読めなかったときも、何も言わずに 0 を返して先へ進む。`ssh -G` の出力は
-# OpenSSH の版に依存しうる（キーワードの綴り・アドレスの囲み方が変わりうる）
-# ので、こちらの読み取りが外れたときに port forwarding そのものが止まると、
-# 本来動く環境で動かなくなる。この検査は「失敗したときの説明を良くする」ため
-# のものであって、転送の可否を決める権限は持たせない。
+# macOS だけの問題である。Linux は 127.0.0.0/8 の全体が最初から bind できるが、
+# macOS は 127.0.0.1 以外の loopback アドレスを `ifconfig lo0 alias` で有効化
+# しないと bind できず、しかもそれは再起動で消える。ssh は ExitOnForwardFailure
+# yes で正しく失敗するが、出るメッセージは `bind: Can't assign requested
+# address` で、足りないのが alias 1 本だとはそこから分からない。
 _karakuri_check_loopback() {
 	[ "$(uname -s 2>/dev/null)" = "Darwin" ] || return 0
 
 	# `ssh -G` は Host ブロックや Match を解決した後の実効設定を、小文字の
-	# キーワードで出す。1 行は `localforward [127.0.1.1]:4519 [localhost]:4519`
-	# の形になる。config を自分で読むと Host の照合・Include・多重定義まで
-	# 自前で持つことになるので、解決は ssh 自身にやらせる。
+	# キーワードで出す。1 行は `localforward [127.0.1.1]:4519 [localhost]:4519` の形に
+	# なる。config を自分で読むと Host の照合・Include・多重定義まで自前で持つことに
+	# なるので、解決は ssh 自身にやらせる。
 	local cfg
 	cfg="$(ssh -G "$1" 2>/dev/null)" || return 0
 
-	# 2 番目のフィールド（bind 側）は角括弧で囲まれているので、`:` で切る前に
-	# 取り除く。残りの先頭要素が 127. で始まるものを集める。IPv6
-	# （`[::1]:4519`）は角括弧を外すと先頭要素が空になり、unix socket の
-	# パスは角括弧も `127.` の接頭辞も持たないので、どちらもここで自然に
-	# 外れる。同じアドレスへ何本転送していても言うことは 1 回でよいので
-	# sort -u で潰す。
+	# bind 側（2 番目のフィールド）は角括弧で囲まれているので、`:` で切る前に取り除く。
+	# IPv6（`[::1]:4519`）は角括弧を外すと先頭要素が空になり、unix socket のパスは
+	# `127.` で始まらないので、どちらもここで自然に外れる。
 	local addrs
 	addrs="$(printf '%s\n' "$cfg" |
 		awk '$1 == "localforward" { addr = $2; gsub(/[][]/, "", addr); split(addr, f, ":"); if (f[1] ~ /^127\./) print f[1] }' |
 		sort -u)"
 	[ -n "$addrs" ] || return 0
 
-	# ifconfig が読めなかったときも fail open。ここで「読めない＝載っていない」
-	# と解釈すると、全アドレスについて嘘の警告を出したうえで転送を止める。
+	# ifconfig が読めなかったときも検査を飛ばす。「読めない＝載っていない」と解釈
+	# すると、全アドレスについて嘘の警告を出したうえで転送を止める。
 	local lo
 	lo="$(ifconfig lo0 2>/dev/null)" || return 0
 	[ -n "$lo" ] || return 0
@@ -416,9 +316,9 @@ _karakuri_check_loopback() {
 	local addr missing=0
 	while IFS= read -r addr; do
 		[ -n "$addr" ] || continue
-		# 末尾の空白まで含めて照合する。`inet 127.0.1.1` だけで見ると
-		# 127.0.1.10 が載っているときに 127.0.1.1 も載っていることになる。
-		# なお 127.0.0.1 は lo0 に必ず出るので、特別扱いは要らずここを通る。
+		# 末尾の空白まで含めて照合する（`inet 127.0.1.1` だけで見ると、127.0.1.10 が
+		# 載っているときに 127.0.1.1 も載っていることになる）。127.0.0.1 は lo0 に必ず
+		# 出るので特別扱いは要らない。
 		case "$lo" in
 		*"inet $addr "*) continue ;;
 		esac
@@ -434,9 +334,9 @@ EOF
 
 # karakuri-port-forward <host> — port forwarding を張り直す。
 #
-# 「張る」ではなく「張り直す」なのは、コンテナを作り直した後の再接続が
-# 主な用途だから。古い master が残ったままだと、新しいコンテナへ繋いだ
-# つもりで死んだセッションを使い続けることになる。先に必ず落とす。
+# 「張る」ではなく「張り直す」なのは、コンテナを作り直した後の再接続が主な用途
+# で、古い master が残ったままだと新しいコンテナへ繋いだつもりで死んだセッション
+# を使い続けることになるため。
 karakuri-port-forward() {
 	if [ "$#" -ne 1 ]; then
 		echo "Usage: karakuri-port-forward <host>   (the full ssh host alias, as written in ~/.ssh/config)" >&2
@@ -446,41 +346,27 @@ karakuri-port-forward() {
 	local host
 	host="$1"
 
-	# loopback alias の検査は、古い master を落とすより前に置く。落としてから
-	# 失敗すると、それまで生きていた転送まで巻き添えで消える。「張り直しに
-	# 失敗した」だけで済むはずのものが「打ったせいで繋がらなくなった」になる。
+	# loopback alias の検査を古い master を落とすより前に置くのは、落としてから
+	# 失敗すると、それまで生きていた転送まで巻き添えで消えるため。
 	_karakuri_check_loopback "$host" || return 1
 
-	# 生きていれば落とす。生きていなければ何も起きない（失敗は無視する）。
-	# -n は「stdin を /dev/null にする」指定。制御コマンドに stdin は要らず、
-	# 付けておけば呼び出し元がループの中から呼んでも、ループが読んでいる
-	# 入力を ssh が横取りしない。
+	# 生きていなければ何も起きないので、失敗は無視する。-n は stdin を /dev/null に
+	# する指定で、付けておけばループの中から呼ばれても、ループが読んでいる入力を
+	# ssh が横取りしない。
 	ssh -n -O exit "$host" >/dev/null 2>&1
-	# 落とせなかった／プロセスだけ先に消えた場合に socket ファイルだけが
-	# 残りうるが、消さない。OpenSSH は stale な ControlPath socket を自分で
-	# unlink して bind し直すため（macOS / OpenSSH 9.9p2 で実測: `ssh -fN` で
-	# 立てた master を kill -9 で残し、同じ `ssh -fN` を打つと成功して新しい
-	# master が立った）、残骸が張り直しの障害になることはない。
 
-	# ssh -fN は背面へ回った後も端末の stderr を掴み続ける。転送先の dev
-	# サーバが落ちている状態でブラウザが再接続を繰り返すと、
-	# `connect_to localhost port 4301: failed.` が端末に延々と出続け、
-	# `ssh -O exit <host>` で master を落とすまで止まらない。転送そのものは
-	# 壊れておらず、dev サーバを起動し直せばそのまま復活するので、転送を
-	# 畳むのは過剰な対処である。畳まずに黙らせるには、出力先を端末から外す
-	# しかない。
-	#
-	# 以後の転送エラーはこの 1 本のログに溜まる。読みたいときは
-	# `tail -f "${XDG_STATE_HOME:-$HOME/.local/state}/karakuri/port-forward-<host>.log"`。
-	# host ごとにファイルを分けてあるので、どのコンテナの転送が転んでいるかは
-	# ファイル名で分かる。
+	# ssh -fN は背面へ回った後も端末の stderr を掴み続ける。転送先の dev サーバが
+	# 落ちている状態でブラウザが再接続を繰り返すと、`connect_to localhost port 4301:
+	# failed.` が端末に出続け、`ssh -O exit <host>` で master を落とすまで止まらない。
+	# 転送そのものは壊れておらず、dev サーバを起動し直せばそのまま復活するので、
+	# 転送を畳むのは過剰である。黙らせるには出力先を端末から外すしかない。以後の
+	# 転送エラーは host ごとのログに溜まる。
 	local log_dir log
 	log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/karakuri"
 	log="${log_dir}/port-forward-${host}.log"
 
-	# ログが置けないなら、ログ分離だけをあきらめて従来どおり端末へ出す。
-	# ここで止めると「ログが取れない」という副次的な事情で port forwarding
-	# そのものが失敗することになり、目的（転送を張る）に対して代償が大きい。
+	# ログが置けないなら、ログ分離だけをあきらめて端末へ出す。ここで止めると副次的な
+	# 事情で port forwarding そのものが失敗し、代償が大きい。
 	if ! mkdir -p "$log_dir" 2>/dev/null; then
 		log=""
 	fi
@@ -493,10 +379,9 @@ karakuri-port-forward() {
 		if ssh -fN "$host" 2>>"$log"; then
 			return 0
 		fi
-		# 失敗したときだけログの末尾を見せる。原因（コンテナ側 sshd が
-		# 起動していない・bind できない等）を書いているのは ssh 自身の
-		# メッセージであり、それをログへ回した結果、下の一般的な文言しか
-		# 利用者に見えなくなるのでは分離した意味が無い。
+		# 失敗したときだけログの末尾を見せる。原因（コンテナ側 sshd が起動していない・
+		# bind できない等）を書いているのは ssh 自身のメッセージで、ログへ回した結果それが
+		# 見えなくなるのでは分離した意味が無い。
 		tail -n 20 "$log" >&2 2>/dev/null
 	fi
 
@@ -504,49 +389,29 @@ karakuri-port-forward() {
 	return 1
 }
 
-# karakuri-loopback <install|add|remove|list> [args...] — loopback alias と
-# /etc/hosts の設定。loopback-setup.sh を呼ぶだけの薄いラッパー。
+# karakuri-loopback <install|add|remove|list> [args...]
 #
-# この関数だけが sudo を要求する。karakuri.sh が提供する他の関数はどれも
-# 特権を要らない（ssh を張る・docker を叩く・broker を呼ぶ、のいずれも
-# 利用者の権限で足りる）ので、ここは例外だと明示しておく。loopback-setup.sh
-# は LaunchDaemon の配置と /etc/karakuri/loopback-aliases・/etc/hosts の編集を
-# するため、内部で sudo を使う。
+# sudo を要求するのはこの関数だけ（loopback-setup.sh が内部で使う）。他の関数は
+# ssh を張る・docker を叩く・broker を呼ぶのいずれも利用者の権限で足りる。
 #
-# 例外を 1 つ作ってでもこの形にしたのは、日常操作の側に sudo を持ち込まない
-# ため。alias の付与を karakuri-port-forward の中でやれば「転送を張るたびにパスワードを
-# 聞かれる」ことになり、聞かれ慣れた利用者は中身を読まずに通すようになる。
-# 特権が要るのは設定作業（一度やれば再起動を跨いで残る）だけなので、そこを
-# この 1 つの関数に閉じ込め、毎日打つ karakuri-port-forward は特権なしのまま残した。
+# 例外を作ってでもこの形にしたのは、日常操作へ sudo を持ち込まないため。alias の
+# 付与を karakuri-port-forward の中でやると転送を張るたびにパスワードを聞かれ、
+# 聞かれ慣れた利用者は中身を読まずに通すようになる。特権が要るのは設定作業（一度
+# やれば再起動を跨いで残る）だけなので、そこをこの関数に閉じ込めた。
 #
-# サブコマンド名の検査はここではしない。同じ規則を 2 箇所に持つと片方だけが
-# 古くなる（karakuri-prod-run が sha を検査しないのと同じ判断）。引数 0 個の
-# ときもそのまま渡し、usage はスクリプト側に出させる。
+# サブコマンド名や引数の個数は検査せずそのまま渡す。同じ規則を 2 箇所に持つと片方
+# だけが古くなる（karakuri-prod-run が sha を検査しないのと同じ判断）。
 karakuri-loopback() {
 	local setup
 	setup="$(_karakuri_tool loopback-setup.sh)" || return 1
 
-	# 環境変数は渡さない。_karakuri_dev_inject などと違って broker も compose も
-	# 関与せず、このスクリプトが読むのは自分の引数と /etc の状態だけである。
 	"$setup" "$@"
 }
 
 # --- dev ------------------------------------------------------------------------
 
-# _karakuri_dev_inject -p <compose-project> [-b <broker-key>] [-s <service>] —
-# 起動済みの dev container へ鍵を注入する。
-#
-# 内部関数（`karakuri-dock` だけが呼ぶ）。コンテナ内の /run/secrets は tmpfs
-# なので、コンテナを起動するたびに 1 回実行される。再実行は上書きである。
-#
-# `-p` は compose project 名、`-b` は broker アイテムキーで、どちらも
-# `karakuri-dock` の同名オプションと同じ語彙・同じ既定（`-b` 省略時は `-p` の
-# 値を使う）。DEV_COMPOSE_PROJECT には `-p` の値をそのまま渡し、`-dev` のような
-# 組み立ては行わない（`<project>-dev` の規約は呼び出し側の関数に委ねる）。
-#
-# エラーメッセージの接頭辞は `karakuri-dock:` にそろえてある。利用者が打つのは
-# 常に `karakuri-dock` であり、ここで失敗しても利用者が打ったコマンド名で
-# 出す。
+# エラーメッセージの接頭辞を `karakuri-dock:` にそろえてある。利用者が打つのは
+# 常に `karakuri-dock` で、ここで失敗しても打ったコマンド名で出すため。
 _karakuri_dev_inject() {
 	local usage="Usage: karakuri-dock -p <compose-project> [-b <broker-key>] [-H <ssh-host>] [-s <service>] [-w <workspace>] [up]"
 	local project="" broker_key="" service=""
@@ -620,41 +485,22 @@ _karakuri_dev_inject() {
 }
 
 # karakuri-dock -p <compose-project> [-b <broker-key>] [-H <ssh-host>]
-# [-s <service>] [-w <workspace>] [up] — dev container を使える状態にしてから
-# 入る: 起動 → 未注入なら注入 → port forwarding → 対話シェル。`up` を付けると、
-# 入る手前（対話シェルを開く前）で止まる。
-#
-# `-p` に渡す値は compose project 名そのもの（dock.sh 側の規約と同じ）。
-# 注入先の DEV_COMPOSE_PROJECT にも変換をかけずこの値をそのまま使う。
-# `<project>-dev` のような規約の組み立ては呼び出し側（利用者の `dock` 関数）
-# に委ねてあり、ここではもう行わない。
-#
-# `-b` は broker アイテムキーを `-p` と独立に指定する。省略時は `-p` の値を
-# そのまま使う。compose project 名と broker アイテムキーが別の命名規約
-# （それぞれ `<project>-dev` と素の `<project>`）に従う場合、両方を渡すのは
-# 呼び出し側の役目である。
+# [-s <service>] [-w <workspace>] [up]
 #
 # `-H` は ssh Host 別名（`ssh -G` の検査対象・失敗時のメッセージ・
-# `karakuri-port-forward` の呼び出し先）を `-p` と独立に指定する。省略時は
-# `-p` の値を使う。利用者の `~/.ssh/config` の Host 別名が compose project 名
-# と違う場合に、`-p` の値をそのまま ssh Host として使うと誤診断される
-# （PORT-FORWARDING.md 参照）ため、両方を渡すのは呼び出し側の役目である。
+# `karakuri-port-forward` の呼び出し先）を `-p` と独立に指定する。利用者の
+# `~/.ssh/config` の Host 別名が compose project 名と違うとき、`-p` の値で
+# `ssh -G` を引くと誤診断されるため（images/devcontainer-base/PORT-FORWARDING.md
+# 「1. `~/.ssh/config`」）。
 #
-# `dock.sh` を対話シェルなしで 2 回呼ぶのは、コンテナの起動状態を変えずに
-# secret の有無だけを見る `--secrets-ok` と、project 全体の起動・
-# firewall 適用までを担う `--ensure-running` の役目が分かれているため
-# （`dock.sh` 冒頭のコメント参照）。
+# `dock.sh` を対話シェルなしで 2 回呼ぶのは、コンテナの起動状態を変えずに secret
+# の有無だけを見る `--secrets-ok` と、project 全体の起動・firewall 適用までを担う
+# `--ensure-running` の役目が分かれているため。
 #
-# port forwarding を張るかどうかは `ssh -G <host>` の実効設定に
-# `localforward` があるかで決める。config を自分で読み直さないので、
-# `Host *` や `Include` まで込みで ssh 自身の解決結果に従う。転送を
-# 持たないホストへは張りに行かず、飛ばしたこととその理由を stderr に
-# 1 行出す（黙って飛ばすと `.ssh/config` への `LocalForward` の書き忘れに
-# 気づけない）。
-#
-# pf の失敗の扱いは `up` の有無で変える。`up` は対話シェルを開かないので
-# 転送の成否をそのまま返す。`up` 無しは警告に留めて入る（転送が張れない
-# ことと、コンテナで作業を始められることは別である）。
+# port forwarding を張るかどうかは `ssh -G <host>` の実効設定に `localforward` が
+# あるかで決める。config を自分で読み直さないので、`Host *` や `Include` まで込み
+# で ssh 自身の解決結果に従う。転送を持たないホストを黙って飛ばすと、`.ssh/config`
+# への `LocalForward` の書き忘れに気づけないので、飛ばしたことを stderr に 1 行出す。
 karakuri-dock() {
 	local usage="Usage: karakuri-dock -p <compose-project> [-b <broker-key>] [-H <ssh-host>] [-s <service>] [-w <workspace>] [up]"
 	local project="" broker_key="" ssh_host="" service="" workspace="" up=0
@@ -770,20 +616,8 @@ karakuri-dock() {
 
 # --- host ------------------------------------------------------------------------
 
-# karakuri-run -b <broker-key> [-e dev|prod] -- <cmd> [args...] — ホストで
-# 実行するコマンドへ broker の鍵を渡す。dev container や prod のような
-# コンテナ経由の受け渡しを持たない、ホストでしかビルドできないプロジェクト
-# 向け。
-#
-# `-b` は必須で、`karakuri-dock` の `-p` のような既定の供給元へは落ちない。
-# この関数は compose プロジェクトを持たないため。
-#
-# `-e` は既定 `dev`。broker の項目名の組み立ては既存の
-# `karakuri-broker-command` / `karakuri-broker-env` をそのまま使うので、
-# 項目の並び（dev は共有 → 全プロジェクト共通の個人 → プロジェクト個人の
-# 3項目、prod は共有 → プロジェクトの2項目）もそちらの規約がそのまま出る。
-#
-# `--` を終端子とし、それ以降は一切解釈せず逐語で実体（host-run.sh）へ渡す。
+# `-b` が必須なのは、この関数に compose プロジェクトが無く、`karakuri-dock` の
+# `-p` のような既定の供給元へ落ちる先が無いため。
 karakuri-run() {
 	local usage="Usage: karakuri-run -b <broker-key> [-e dev|prod] -- <cmd> [args...]"
 	local broker_key="" env_kind="dev"
@@ -857,25 +691,19 @@ karakuri-run() {
 }
 
 # --- compose ファイルの解決 --------------------------------------------------------
-# compose ファイルはプロジェクトごとに 1 枚持つ。置き場所ごとホスト上の git
-# repo にして、どの dev container にも mount しない。理由はファイルの中身に
-# ある: あれは prod の防御（read_only・tmpfs の記法・cap_drop・init）を宣言
-# している当のものなので、dev container に常駐する LLM エージェントから到達
-# できる場所に置くと、防御そのものが書き換えの対象になる。git で持つのは
-# 改竄検知のためではなく（到達できないなら検知は要らない）、digest をいつ
-# 上げたかの履歴を残すため。
+# 置き場所の理由は host-tools/README.md「compose ファイルの置き場所と digest」。
+# git で持つのは改竄検知のためではなく（到達できないなら検知は要らない）、digest を
+# いつ上げたかの履歴を残すため。
 #
-# 全プロジェクトで 1 枚を共有する旧来の運用（KARAKURI_PROD_COMPOSE）も残す。
-# 共有できる構成の利用者にディレクトリを作らせる理由が無く、切り替えは
-# 環境変数の張り替えだけで済ませたいため。両方設定されているときは
-# ディレクトリを勝たせる（どちらも明示的な設定なので警告は出さない。
-# ディレクトリの方が後から入った、より具体的な指定である）。
+# 全プロジェクトで 1 枚を共有する旧来の運用（KARAKURI_PROD_COMPOSE）も残してあるの
+# は、共有できる構成の利用者にディレクトリを作らせる理由が無く、切り替えを環境変数
+# の張り替えだけで済ませたいため。両方設定されているときにディレクトリを勝たせる
+# のは、後から入った、より具体的な指定だから（どちらも明示的な設定なので警告は出さ
+# ない）。
 #
-# 解決規則をこの 3 つの関数に集約して、呼ぶ側には「どのファイルか」だけを
-# 渡す。規則が散ると、片方だけが新しい運用に追随した状態が作れてしまう。
+# 解決規則はこの 3 つの関数に集約して、呼ぶ側には「どのファイルか」だけを渡す。
+# 規則が散ると、片方だけが新しい運用に追随した状態が作れてしまう。
 
-# _karakuri_compose_mode — どちらの運用かを stdout に出す（"dir" か "file"）。
-# 優先順位を決めているのはここ 1 箇所だけ。
 _karakuri_compose_mode() {
 	if [ -n "${KARAKURI_PROD_COMPOSE_DIR:-}" ]; then
 		printf 'dir\n'
@@ -892,10 +720,10 @@ _karakuri_compose_mode() {
 # _karakuri_compose_for <repo> — その repo で使う compose ファイルのパスを
 # stdout に出す。
 #
-# 拡張子を 2 つ見るのは、compose 自身が compose.yaml と compose.yml の
-# どちらも受けるため。ただし両方あったらどちらかを選ばずに止める。片方を
-# 編集したつもりでもう片方が使われる、という取り違えは、このファイルが
-# 宣言しているものの性質上そのまま防御の抜けになる。
+# 拡張子を 2 つ見るのは、compose 自身が compose.yaml と compose.yml のどちらも
+# 受けるため。両方あったらどちらかを選ばずに止めるのは、片方を編集したつもりで
+# もう片方が使われる取り違えが、このファイルが宣言しているものの性質上そのまま
+# 防御の抜けになるため。
 _karakuri_compose_for() {
 	local repo="$1" mode
 	mode="$(_karakuri_compose_mode)" || return 1
@@ -925,13 +753,12 @@ _karakuri_compose_for() {
 	return 1
 }
 
-# _karakuri_compose_list — 一括で見るべき compose ファイルを 1 行 1 件で
-# stdout に出す。ディレクトリ運用なら中の全ファイル、単一ファイル運用なら
-# その 1 枚。digest の照合のように「repo を 1 つに決めずに全部を見る」側が使う。
+# _karakuri_compose_list — compose ファイルを 1 行 1 件で stdout に出す。
+# ディレクトリ運用なら中の全ファイル、単一ファイル運用ならその 1 枚。
 #
-# glob をそのまま展開せず find を使うのは、一致 0 件のときの挙動が bash と
-# zsh で違うため。深さを 1 に切ってあるのは、あのディレクトリは git repo
-# なので .git/ の中まで拾ってしまうから。
+# glob をそのまま展開せず find を使うのは、一致 0 件のときの挙動が bash と zsh で
+# 違うため。深さを 1 に切ってあるのは、あのディレクトリは git repo なので .git/ の
+# 中まで拾ってしまうから。
 _karakuri_compose_list() {
 	local mode
 	mode="$(_karakuri_compose_mode)" || return 1
@@ -962,14 +789,12 @@ _karakuri_compose_list() {
 
 # _karakuri_prod_call <org/repo> <sha> <argv...> — prod-run.sh を呼ぶ。
 #
-# COMPOSE_PROJECT_NAME をプロジェクトごとに振るのがここの要点。project 名を
-# 指定しないと compose はファイルの所在から名前を導く。単一ファイル運用では
-# どのプロジェクトの prod を起動しても同じ名前になり、ディレクトリ運用でも
-# 導かれるのは置き場所の名前であってプロジェクト名ではない。そうなると、
-# 起動済みコンテナを名前で引く操作（karakuri-prod-shell）が別プロジェクトの
-# コンテナに一致する。
-# 入った先には別プロジェクトの鍵が注入済みで、/src には別プロジェクトの
-# コードが clone されている。
+# COMPOSE_PROJECT_NAME をプロジェクトごとに振る理由: 指定しないと compose はファイル
+# の所在から名前を導く。単一ファイル運用ではどのプロジェクトの prod を起動しても
+# 同じ名前になり、ディレクトリ運用でも導かれるのは置き場所の名前であってプロジェ
+# クト名ではない。そうなると、起動済みコンテナを名前で引く操作（karakuri-prod-shell）
+# が別プロジェクトのコンテナに一致する。入った先には別プロジェクトの鍵が注入済み
+# で、/src には別プロジェクトのコードが clone されている。
 _karakuri_prod_call() {
 	local spec="$1" sha="$2"
 	shift 2
@@ -981,8 +806,6 @@ _karakuri_prod_call() {
 	_karakuri_parse_repo "$spec" || return 1
 	local org="$_karakuri_org" repo="$_karakuri_repo"
 
-	# 使う compose ファイルは repo から引く。どの環境変数が効いているかを
-	# ここで場合分けしない（規則は _karakuri_compose_for の 1 箇所にある）。
 	local compose
 	compose="$(_karakuri_compose_for "$repo")" || return 1
 
@@ -994,9 +817,6 @@ _karakuri_prod_call() {
 	_karakuri_env=()
 	_karakuri_broker_env_into prod "$repo" || return 1
 
-	# GIT_REF が完全な commit sha かどうかは prod-run.sh と entrypoint が
-	# 見るので、ここでは重ねて検査しない（同じ規則を二箇所に持つと片方だけ
-	# 古くなる）。
 	env "${_karakuri_env[@]}" \
 		"PROD_COMPOSE_FILE=${compose}" \
 		"PROD_BROKER=${broker}" \
@@ -1006,12 +826,10 @@ _karakuri_prod_call() {
 		"$prod_run" "$@"
 }
 
-# karakuri-prod-run <org/repo> <sha> <task> [task-args...] — タスクランナー
-# 経由で prod のタスクを実行する。
+# karakuri-prod-run <org/repo> <sha> <task> [task-args...]
 #
-# /src は tmpfs で毎回 clone し直すため、node_modules は存在しない。install を
-# 毎回連結するのはこのため。install 段を省きたい場合は KARAKURI_PROD_INSTALL
-# に空文字を設定する。
+# /src は tmpfs で毎回 clone し直すため node_modules が存在せず、install を毎回
+# 連結する。省くには KARAKURI_PROD_INSTALL に空文字を設定する。
 karakuri-prod-run() {
 	if [ "$#" -lt 3 ]; then
 		echo "Usage: karakuri-prod-run <org/repo> <40-char sha> <task> [task-args...]" >&2
@@ -1034,11 +852,11 @@ karakuri-prod-run() {
 		return
 	fi
 
-	# install 段とタスクを `&&` で繋ぐには、シェルに解釈させるしかない。
-	# ここだけが文字列連結の面になる。各語をシングルクォートで包んでから
-	# 連結し、空白やメタ文字を含む引数が prod 側で別のコマンドに化けない
-	# ようにする。install と runner は利用者が設定したシェルの語なので
-	# そのまま置く（`npm run` のような複数語の設定を壊さないため）。
+	# install 段とタスクを `&&` で繋ぐにはシェルに解釈させるしかなく、ここだけが文字列
+	# 連結の面になる。各語をシングルクォートで包んでから連結し、空白やメタ文字を含む
+	# 引数が prod 側で別のコマンドに化けないようにする。install と runner は利用者が
+	# 設定したシェルの語なのでそのまま置く（`npm run` のような複数語の設定を壊さない
+	# ため）。
 	local script="${install} && ${runner}"
 	local arg
 	for arg in "$@"; do
@@ -1049,17 +867,13 @@ karakuri-prod-run() {
 }
 
 # karakuri-prod-base <org/repo> <sha> — 対話 prod 作業の土台を起動する。
+# 端末 2 枚の手順は host-tools/README.md「prod でコマンドを実行する」。
 #
-# 鍵の搬送路が stdin なので、`docker compose run` に対話 TTY は付けられない。
-# 対話が要る作業（dryrun してから適用する等）は端末を 2 つ使う:
-#
-#   端末 1: karakuri-prod-base <org/repo> <sha>   … 土台。前面で動かす
-#   端末 2: karakuri-prod-shell <repo>            … 土台へ入る
-#
-# 土台は前面で動かすこと。detach すると stdin を中継している compose
-# クライアントごと消えるため、鍵の搬送路が失われる（broker は Broken pipe で
-# 死に、コンテナ側は取込の行で停止する）。退出後は端末 1 を Ctrl-C で終了
-# させれば、コンテナは --rm で回収される。
+# 鍵の搬送路が stdin なので、`docker compose run` に対話 TTY は付けられず、
+# detach もできない。detach すると stdin を中継している compose クライアントごと
+# 消えて搬送路が失われる（broker は Broken pipe で死に、コンテナ側は取込の行で
+# 停止する）。退出後は端末 1 を Ctrl-C で終了させれば、コンテナは --rm で回収
+# される。
 #
 # sleep に時間を切ってあるのは、止め忘れがそのまま放置されないようにするため。
 karakuri-prod-base() {
@@ -1072,39 +886,17 @@ karakuri-prod-base() {
 
 # karakuri-prod-shell <repo> — 起動済みの土台へ入る。
 #
-# コンテナは compose の project 名から引く。該当が 0 件でも複数件でも止める。
-# ここで「とりあえず 1 つ選ぶ」をやると、選んだことが利用者に見えないまま
-# 別プロジェクトの prod へ入る。入った先には別プロジェクトの鍵が注入済みで、
-# /src には別プロジェクトのコードがある。鍵を持つコンテナの特定を推測で
-# 行わない、というのがこの構成全体の規律である。
+# 該当が 0 件でも複数件でも止めるのは、「とりあえず 1 つ選ぶ」だと選んだことが
+# 利用者に見えないまま別プロジェクトの prod へ入ってしまうため。入った先には別
+# プロジェクトの鍵が注入済みで、/src には別プロジェクトのコードがある。鍵を持つ
+# コンテナの特定を推測で行わない、というのがこの構成全体の規律である。
 #
-# 「引く」のに `docker compose -p <project> -f <file> ps` は使わない。実機で
-# 踏んだ不具合: compose.prod.yaml の `environment:` は `${GIT_REPO:?...}` /
-# `${GIT_REF:?...}` を使っており、`ps` を含め compose ファイルを読む操作は
-# すべて変数展開の対象になる。土台を起動した端末には GIT_REPO / GIT_REF が
-# 渡っているが、後から shell を取りに来る別の端末にそれらを渡す理由がなく
-# （渡す先の compose 呼び出しは `ps` で、コンテナを作りはしない）、未設定の
-# まま `ps` を打つとそこで interpolation error になり、コンテナが実際に
-# 動いていても引けなかった。
-#
-# 代わりに `docker ps` を compose 自身が付けるラベルで絞る。
-# `com.docker.compose.project` と `com.docker.compose.service` は
-# docker/compose が生成するコンテナに必ず付ける識別子で、project 名と
-# service 名のどちらも compose ファイルの中身を一切読まずに厳密一致で
-# 引ける（compose-go の labels.go で定義されている、compose v2 の
-# 安定した公開仕様）。0 件・複数件で止める既存の規律はそのまま維持する
-# （`docker ps -q` は稼働中のコンテナだけを返す点も、以前の
-# `docker compose ps` と同じ）。これは以前の「名前から作った文字列で引いて
-# head -1 で選ぶ」実装への逆戻りではない。ラベルは compose 自身が
-# コンテナへ焼き込む識別子であり、こちらが名前を組み立てて一致を期待する
-# ものではない。
-#
-# 副次的に、この関数はもう KARAKURI_PROD_COMPOSE を読まない。要求を残す
-# 手もあったが、この関数が実際に依存しているのは compose ファイルではなく
-# ラベルだけであり、使わない環境変数を必須にすると「この端末にも
-# compose.prod.yaml を置く／揃える必要がある」という誤解を招く。他の
-# prod 系関数（karakuri-prod-run 等）は実際に `docker compose run` を
-# 起動する側なので、そちらは従来どおり必須のままにする。
+# `docker compose -p <project> -f <file> ps` を使わないのは、compose ファイルを
+# 読む操作が `environment:` の `${GIT_REPO:?...}` / `${GIT_REF:?...}` の展開の対象
+# になるため。土台を起動した端末と違い、後から shell を取りに来る別の端末にはそれ
+# らが渡っておらず、未設定のまま `ps` を打つと interpolation error になって、
+# コンテナが動いていても引けない。代わりに、compose 自身がコンテナへ付けるラベル
+# （`com.docker.compose.project` / `.service`）で `docker ps` を絞る。
 karakuri-prod-shell() {
 	if [ "$#" -ne 1 ]; then
 		echo "Usage: karakuri-prod-shell <repo>   (the same repo name you passed to karakuri-prod-base)" >&2
@@ -1133,50 +925,25 @@ karakuri-prod-shell() {
 		return 1
 	fi
 
-	# ここだけ `env MSYS_NO_PATHCONV=1` を前置きで残す（dock.sh /
-	# dev-inject.sh / prod-run.sh は独立プロセスなのでスクリプト冒頭で
-	# export に寄せたが、karakuri.sh は .zshrc / .bashrc から `source`
-	# される側であり、export すると karakuri-prod-shell を抜けたあとも
-	# 利用者の対話シェルに MSYS_NO_PATHCONV=1 が残ってしまう）。
-	# Git Bash(MSYS2) は先頭が `/` の引数を Windows パスへ変換するため、
-	# これが無いと `-w /src` がコンテナ内に存在しないパスへ化ける（実機で
-	# 確認済みの不具合と同型）。
+	# ここだけ `env MSYS_NO_PATHCONV=1` を前置きで残すのは、karakuri.sh が .zshrc /
+	# .bashrc から source される側で、export すると karakuri-prod-shell を抜けたあとも
+	# 利用者の対話シェルに残るため。Git Bash(MSYS2) は先頭が `/` の引数を Windows パス
+	# へ変換するので、これが無いと `-w /src` がコンテナ内に存在しないパスへ化ける。
 	env MSYS_NO_PATHCONV=1 docker exec -it -w /src "$cid" bash
 }
 
 # --- ヘルプ -----------------------------------------------------------------------
 
 # _karakuri_help_env <name> <必須/任意> <現在値> <説明> — karakuri-help の
-# 環境変数 1 行を stdout に出す。現在値が空文字なら "(unset)" と表示する。
-#
-# 「必須/任意」と現在値を別引数にしてあるのは、KARAKURI_PROD_INSTALL /
-# KARAKURI_PROD_RUN のように「未設定」と「空文字を設定」を区別しないと
-# 意味が変わる変数があり（karakuri-prod-run 側を参照）、その 2 つだけは
-# この共通ヘルパーを使わず個別に組み立てるため。
+# 環境変数 1 行を stdout に出す。
 _karakuri_help_env() {
 	printf '  %s (%s): %s\n' "$1" "$2" "${3:-(unset)}"
 	printf '      %s\n' "$4"
 }
 
-# karakuri-help — 提供している関数と環境変数を一覧する。引数は取らない。
-#
-# 経緯: 手がかりが「末尾の alias 例のコメント」と `karakuri-` の補完しか
-# 無く、実機で「今どの環境変数が効いているか分からない」を踏んだ。
-# ソースを開かなくても対話シェルの中だけで完結させたいので、環境変数は
-# 説明だけでなく現在値も出す。
-#
-# 現在値を出してよい理由: ここに出すのは bw の在処・org 名・compose
-# ファイルの配置先であって、どれも秘密ではない。broker が返す鍵や
-# BROKER_BW_ITEM の中身はここでは絶対に出さない（項目名自体は秘密では
-# ないが、それを見せるのは karakuri-broker-env の役目であってここではない
-# — この関数はあくまで「karakuri.sh 自身が読む環境変数」だけを見る）。
-#
-# 関数一覧の 1 行説明はファイル先頭の「提供する関数」一覧とほぼ同じ文言に
-# なるが、二重管理とは考えていない。あちらはソースを開いた人向けの目次、
-# こちらは対話シェルから引く実行時ヘルプで、読み手も入手手段も違う。
-# 本当に重複していたのはこの下にあった alias 例の環境変数の説明文（対話
-# 利用者向けという点でここと読み手が同じだった）で、そちらは削り、
-# ここへ一本化した。
+# 現在値を出してよいのは、ここに出すのが bw の在処・org 名・compose ファイルの
+# 配置先で、どれも秘密ではないため。この関数が見るのは karakuri.sh 自身が読む
+# 環境変数だけである。
 karakuri-help() {
 	cat <<'FUNCS'
 karakuri.sh が提供する関数:
@@ -1213,9 +980,8 @@ FUNCS
 	_karakuri_help_env "KARAKURI_ORG" "任意" "${KARAKURI_ORG:-}" \
 		"<org>/<repo> の org を省いたときに補う。org を複数横断して扱うなら設定しないこと（設定すると、別 org のつもりで打った bare <repo> が黙って KARAKURI_ORG 側の org へ解決される）"
 
-	# この 2 つは「どちらか一方が要る」関係なので、必須/任意の欄にも現在値の
-	# 隣にもその条件を書く。片方だけを見て「未設定だから壊れている」と読む
-	# 誤りを避けるため。
+	# この 2 つは「どちらか一方が要る」関係なので、必須/任意の欄にその条件を書く。
+	# 片方だけを見て「未設定だから壊れている」と読む誤りを避けるため。
 	_karakuri_help_env "KARAKURI_PROD_COMPOSE" "KARAKURI_PROD_COMPOSE_DIR が無いとき prod 系の関数で必須" "${KARAKURI_PROD_COMPOSE:-}" \
 		"全プロジェクトで 1 枚を共有する compose.prod.yaml の配置先。KARAKURI_PROD_COMPOSE_DIR が設定されていれば、そちらが優先されこの値は使われない"
 
@@ -1245,5 +1011,3 @@ FUNCS
 
 	return 0
 }
-
-# 推奨する alias の例と環境変数の設定例は host-tools/README.md にある。

@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
 #
-# broker-macos-keychain-set.sh — broker-macos-keychain.sh が読む Keychain 項目の登録・更新
-#
-# dotenv 全文を stdin から受け取り、base64 で 1 行に畳んで Keychain へ格納する。
 # 手作業の「base64 | pbcopy → プロンプトへ貼り付け → クリップボード掃除」という
 # 迂回をなくすためのセットアップ用ツール。クリップボードを一切経由しない。
 #
@@ -27,8 +24,8 @@
 #     作り直したい場合は、いったん削除してから登録し直す:
 #       security delete-generic-password -s "<service>"
 #   - -T "" は「この項目を無認可で読めるアプリを無しにする」指定（新規作成時
-#     のみ効く）。取得のたびに認可プロンプトを出すという broker の契約を
-#     守るためのもの。
+#     のみ効く）。取得のたびに認可プロンプトを出すという broker の契約
+#     （host-tools/README.md「broker」の契約 3）を守るためのもの。
 #   - dotenv として妥当かどうかの検査はここでは行わない。何を正しい dotenv と
 #     見なすかの判定はコンテナ側の取込スクリプト 1 実装に集約してあり、ここに
 #     軽い複製を置くと判定が二つに割れる。壊れた内容を入れた場合は、注入時に

@@ -1,58 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# MSYS_NO_PATHCONV=1 は Git Bash(MSYS2) のパス変換を止める。先頭が `/` の
-# 引数（コンテナ内の絶対パス）を Windows パスへ変換されると、docker exec に
-# 渡したパスがコンテナ内に存在しないものへ化ける。`--secrets-ok` /
-# `--stdio` の secret 判定（`test -f /run/secrets/...`）はまさにこれで
-# 常に false になっていた（実機で確認済みの不具合）。ここは呼び出しごとに
-# `env MSYS_NO_PATHCONV=1` を前置きするのではなく、スクリプト冒頭で export
-# する形に寄せている。dock.sh は独立したプロセスとして起動されるので、この
-# export は呼び出し元のシェルへは漏れない。以後このファイルが呼ぶ docker の
-# 全呼び出し（コンテナ特定・起動・secret 判定・exec）に一律で効く。
+# Git Bash(MSYS2) は先頭が `/` の引数（コンテナ内の絶対パス）を Windows パスへ
+# 変換するので、docker exec に渡したパスがコンテナ内に存在しないものへ化ける
+# （`--secrets-ok` / `--stdio` の secret 判定の `test -f /run/secrets/...` が常に
+# false になる）。呼び出しごとの前置きではなく冒頭で export するのは、このファイル
+# が呼ぶ docker の全呼び出しに一律で効かせるため。dock.sh は独立したプロセスなので、
+# この export は呼び出し元のシェルへは漏れない。
 export MSYS_NO_PATHCONV=1
 
-# dock.sh — dev container へ入るためのホスト側スクリプト。
+# compose project 名・service 名・workspace はすべて引数で受け取り、コンテナ名や
+# workspace のパスを組み立てない。規約の吸収（compose project 名の付け方・
+# workspace のパス）は呼び出し側の仕事にし、karakuri の配布物には規約を仮定する
+# 薄いラッパーは含めない。
 #
-# compose project 名・service 名・workspace はすべて引数で受け取り、
-# コンテナ名や workspace のパスを組み立てない。規約の吸収（compose project
-# 名の付け方・workspace のパス）は呼び出し側の仕事にする。karakuri の
-# 配布物には規約を仮定する薄いラッパーは含めない。
+# secret の判定は /run/secrets/SSH_AUTHORIZED_KEYS の有無で行い、root で実行する。
+# /run/secrets の所有と mode を決めるのは注入側であり、既定ユーザーで読める保証を
+# 判定側が前提にすると、注入側が権限を締めた瞬間に「注入済みなのに未注入と誤判定
+# する」形で壊れる。/run が tmpfs である以上、SSH 鍵の有無は「この起動に対して注入
+# を実行したか」と同義であり、同じ 1 回の注入で入る他の secret の有無とも一致する。
 #
-#   dock.sh -p <compose-project> [-s <service>] --stdio
-#
-# <service> の既定は "dev"。
-#
-# モード:
-#
-#   --stdio           ~/.ssh/config の ProxyCommand から呼ばれ、コンテナ内の
-#                      sshd を inetd モードで起動して stdin/stdout を SSH の
-#                      トランスポートにする（下の CONTRACT を参照）。停止中、
-#                      または secret が未注入なら fail closed で exit 1 に
-#                      し、コンテナは起動しない（起動は --ensure-running の
-#                      役目）。
-#
-#   対話シェル（引数なし・-w <workspace> を取る）・--ensure-running・
-#   --secrets-ok は `karakuri-dock` が使う内部の部品で、直接打つ前提ではない。
-#
-# 判定は /run/secrets/SSH_AUTHORIZED_KEYS の有無で行い、root で実行する。
-# /run/secrets の所有と mode を決めるのは注入側であり、既定ユーザーで読める
-# 保証を判定側が前提にすると、注入側が権限を締めた瞬間に「注入済みなのに
-# 未注入と誤判定する」形で壊れる。/run が tmpfs である以上、SSH 鍵の有無は
-# 「この起動に対して注入を実行したか」と同義であり、同じ 1 回の注入で入る
-# 他の secret の有無とも一致する。
-#
-# ~/.ssh/config での使い方（PORT-FORWARDING.md も参照）:
-#
-#   Host devc-<your-project>
-#     HostName <your-project>-dev
-#
-#   Host devc-*
-#     ProxyCommand /path/to/dock.sh -p %h --stdio
-#
-# %h は Host ブロックの HostName に展開される。HostName に compose project
-# 名そのものを書いておけば、`ssh devc-<your-project>` を打ったときに
-# ProxyCommand へ -p の値がそのまま渡る。
+# ~/.ssh/config の ProxyCommand の書き方は
+# images/devcontainer-base/PORT-FORWARDING.md「1. `~/.ssh/config`」。
 
 # ---------------------------------------------------------------------------
 # CONTRACT (--stdio mode)
@@ -83,8 +52,10 @@ export MSYS_NO_PATHCONV=1
 #
 #   5. Run sshd as root (-u root). It drops privileges after authenticating.
 #
-#   6. Keep `sshd -e`. It logs to stderr instead of syslog, which surfaces
-#      auth failures directly in the ssh(1) client's output.
+#   6. sshd must run with `-e`, which logs to stderr instead of syslog and so
+#      surfaces auth failures directly in the ssh(1) client's output. The
+#      sshd-inetd script in the image (images/devcontainer-base/Dockerfile)
+#      passes it; keep it there.
 #
 #   7. Fail closed. Preconditions are checked before the exec, never after --
 #      once a single byte is written to stdout, the stream is committed.
@@ -179,12 +150,6 @@ fi
 
 service="${service:-dev}"
 
-# コンテナはコンテナ名の決め打ちではなく、compose 自身が付けるラベルで引く。
-# `com.docker.compose.project` と `com.docker.compose.service` は
-# docker/compose が生成するコンテナへ必ず付ける識別子で、project 名・
-# service 名のどちらも compose ファイルの中身を読まずに厳密一致で引ける
-# （karakuri.sh の karakuri-prod-shell と同じ規律）。
-#
 # -a を付けるのは、停止中のコンテナも引いて起動できるようにするため
 # （devcontainer は使わないときコンテナを止めるのが普通の運用）。
 cids="$(docker ps -a -q \
@@ -199,8 +164,6 @@ if [[ -z "$cids" ]]; then
     exit 1
 fi
 
-# 複数件でも止める。「とりあえず 1 つ選ぶ」は、選んだことが利用者に見えない
-# まま別のコンテナへ入ることになる（karakuri-prod-shell と同じ規律）。
 if [[ "$(printf '%s\n' "$cids" | wc -l)" -gt 1 ]]; then
     echo "dock: multiple containers match service '${service}' in compose project '${project}' — cannot decide which one to enter" >&2
     exit 1
@@ -310,7 +273,6 @@ case "$mode" in
         ;;
 
     # fd 1 IS the SSH transport -- see CONTRACT at the top of this file.
-    # Anything printed to stdout here breaks the connection.
     stdio)
         # 停止中のコンテナは起動しない。起動は --ensure-running
         # （karakuri-dock up から呼ばれる）の役目にする。ここで
@@ -330,25 +292,6 @@ case "$mode" in
             exit 1
         fi
 
-        # /usr/local/sbin/sshd-inetd を絶対パスで直接 exec する。
-        #
-        # 以前はこれに `command -v sshd-inetd >/dev/null && exec sshd-inetd
-        # || exec /usr/sbin/sshd -i -e` というフォールバックが付いていたが、
-        # 実害があったので削った。sshd-inetd を持たない古いイメージの
-        # コンテナに対して、黙って `/usr/sbin/sshd -i -e` を直接起動して
-        # しまっていたためである。sshd-inetd ラッパー（images/devcontainer-base
-        # /Dockerfile 参照）は起動のたびに `mkdir -p /run/sshd` と
-        # `ssh-keygen -A` を行うが、それを飛ばすと
-        # "Missing privilege separation directory: /run/sshd" という、原因から
-        # 遠いエラーになる（/run は compose で tmpfs にされており、コンテナ
-        # 起動のたびに空になる）。移行の保険として入れていたフォールバックが、
-        # 実際には失敗を隠して原因の分かりにくいエラーに変換していた。
-        # ラッパーを持たないイメージに対しては、フォールバックを削ったことで
-        # `docker exec` が "executable file not found" で明示的に失敗する
-        # ようになる。
-        #
-        # 絶対パスで書くのは PATH 解決に依存させないため（sh -c を挟む
-        # 必要も無くなる）。
         exec docker exec \
             -i \
             -u root \
