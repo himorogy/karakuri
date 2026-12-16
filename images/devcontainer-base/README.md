@@ -172,13 +172,11 @@ build:
 失敗する。
 
 **`docker-compose.yaml` のマウント先と `devcontainer.json` の `workspaceFolder` を
-一致させること。** ずれると `postCreateCommand` が exit 127 で落ちる。エラーはコマンドの
-側に出るため、原因がマウント先の不一致だと気づきにくい。
+一致させること。** ずれてもエラーでは止まらず、エディタが存在しないフォルダ（空のフォルダ）を開く見込みで、症状から原因に辿り着きにくい。
 
 ### 既存プロジェクトを載せ替える場合
 
-新規ではなく pnpm 10 の devcontainer を移す場合は [devcontainer-base-migration.md](../../docs/archive/devcontainer-base-migration.md) を先に
-読むこと。base は pnpm 12 を焼いており、`strictDepBuilds` の既定変更で `pnpm install` が
+既存の devcontainer を移す場合、base は pnpm 12 を焼いており、`strictDepBuilds` の既定変更で `pnpm install` が
 失敗する、`.npmrc` の設定が読まれなくなる、`pnpm/action-setup` が v6 以上でないと動かない、
 といった当たりがある。あわせて、`package.json` の `packageManager` を焼いた pnpm の版に揃えること。
 違う版を指したままだと、pnpm は別の版を取得せず `ERR_PNPM_BAD_PM_VERSION` で止まる
