@@ -1,5 +1,5 @@
 ---
-status: open # draft → open → close
+status: close
 type: test
 base: main
 targets:
