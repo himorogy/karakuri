@@ -3,15 +3,9 @@
 # Tests for dock.sh.
 #
 # docker daemon なしで走る（dev container に docker socket は無い）。`docker`
-# を PATH 先頭のフェイクスクリプトへ差し替え、dock.sh 自身のロジック
-# （引数の解決・コンテナ特定の失敗系・モードの排他・secrets-ok の判定・
-# --stdio の fail closed・--ensure-running の project 全体の再起動と
-# firewall 適用）だけを検証する。実際の docker の挙動はここでは見ない。
-#
-# フェイク docker は stop / 複数コンテナの ps・inspect もサポートする。
-# どの docker 呼び出しも $FAKE_INVOKE_LOG へ1行ずつ追記するので、
-# --ensure-running のように複数回 docker を呼ぶシナリオでは、呼び出しの
-# 順序を assert_order で検証できる。
+# を PATH 先頭のフェイクスクリプトへ差し替えるので、実際の docker の挙動は
+# ここでは見ない。どの docker 呼び出しも $FAKE_INVOKE_LOG へ1行ずつ追記し、
+# 呼び出しの順序は assert_order が見る。
 #
 set -uo pipefail
 
@@ -38,11 +32,6 @@ FAKE_BIN_DIR="$WORKDIR/bin"
 mkdir -p "$FAKE_BIN_DIR"
 
 # --- フェイク docker -----------------------------------------------------------
-# dock.sh が docker を呼ぶのは 5 種類: コンテナ特定 (ps -a -q
-# --filter label=...)、起動状態の確認 (inspect -f '{{.State.Running}}')、
-# 起動 (start)、停止 (stop)、secrets の判定・firewall 適用・sshd の
-# 起動・対話シェル (exec) である。
-#
 # ps と inspect は複数コンテナを一度に扱える（dock.sh が project 全体の
 # 状態を1回の inspect でまとめて読むため）。ps は渡されたフィルタに
 # service ラベルが含まれるかどうかで、対象コンテナだけの一覧
@@ -155,10 +144,9 @@ SIDECAR_CID="face0123deadbeef"
 
 reset_env() {
 	# $$ は実行全体で不変、$RANDOM は 32768 通りしかないため、reset_env が
-	# 数十回呼ばれる間に過去の一時ファイル名と衝突することがある
-	# （実測: 素の worktree で 40 回中 2 回、衝突した回だけ assert_not_invoked が
-	# 偽陽性で落ちた）。単調増加のカウンタにして、$$ で実行間、カウンタで
-	# 実行内の分離を構造的に保証する。
+	# 数十回呼ばれる間に過去の一時ファイル名と衝突し、assert_not_invoked が
+	# 偽陽性で落ちることがある。$$ で実行間、単調増加のカウンタで実行内の
+	# 分離を構造的に保証する。
 	_case_seq=$((${_case_seq:-0} + 1))
 	export FAKE_PS_ARGV_FILE="$WORKDIR/ps-argv.$$.$_case_seq"
 	export FAKE_INSPECT_ARGV_FILE="$WORKDIR/inspect-argv.$$.$_case_seq"
@@ -270,12 +258,8 @@ assert_not_invoked() {
 	fi
 }
 
-# assert_secrets_check_env <label> — 直前の secrets 判定
-# (test -f /run/secrets/SSH_AUTHORIZED_KEYS) が MSYS_NO_PATHCONV=1 を
-# 受け取っていたことを見る。--secrets-ok / --stdio のどちらも同じ判定
-# コマンドを通るので共通化してある。付いていないと Git Bash(MSYS2) が
-# このパスを Windows パスへ変換し、判定が常に false になる（実機で
-# 確認済みの不具合）。
+# assert_secrets_check_env <label> — 直前の secrets 判定が
+# MSYS_NO_PATHCONV=1 を受け取っていたことを見る（理由は dock.sh の冒頭）。
 assert_secrets_check_env() {
 	if [ -f "$FAKE_SECRETS_CHECK_ENV_FILE" ] && [ "$(cat "$FAKE_SECRETS_CHECK_ENV_FILE")" = "MSYS_NO_PATHCONV=1" ]; then
 		ok "$1"
@@ -286,8 +270,7 @@ assert_secrets_check_env() {
 
 # assert_order <description> <needle...> — $FAKE_INVOKE_LOG の中に、渡した
 # 各 needle を含む行がこの順番で（間に他の行が挟まってもよい）現れること
-# を見る。--ensure-running のように docker を何度も呼ぶモードの、呼び出し
-# 順序の検証に使う。
+# を見る。
 assert_order() {
 	local desc="$1"
 	shift
@@ -591,10 +574,9 @@ assert_rc_nonzero "an unknown option fails"
 assert_stdout_empty "an unknown option prints nothing on stdout"
 assert_stderr_has "Usage:" "an unknown option prints usage"
 
-# 廃止した位置引数形式（`dock.sh <project>`）。`-*` ではなく素の語なので、
-# `-*` 分岐ではなく「Unexpected argument」側（`*)` 分岐）を通る。この形は
-# もう受け付けないことが「廃止する保証」の中心なので、その分岐自体を通す
-# ケースを別に持つ。
+# 廃止した位置引数形式（`dock.sh <project>`）。素の語なので `-*` 分岐ではなく
+# 「Unexpected argument」側（`*)` 分岐）を通る。その分岐自体を通すケースを
+# 別に持つ。
 reset_env
 run_case -p proj myproj
 assert_rc_nonzero "a bare positional argument (the retired 'dock.sh <project>' form) fails"
