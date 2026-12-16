@@ -48,15 +48,13 @@
 #                                   really removes the file but still reports
 #                                   failure (models a docker exec that loses its
 #                                   connection after the command inside already ran)
-#   containers/<cid>/exists-check-fail-after
-#                                   its content is a call count N (1-based). The
-#                                   job's presence check (sent both for a
-#                                   leftover stash and to recheck a failed rm)
-#                                   succeeds normally for the first N calls to
-#                                   this container, then fails outright (exit 1,
-#                                   no output) instead of reporting
-#                                   present/absent (models docker itself being
-#                                   unreachable)
+#   containers/<cid>/exists-check-fail-after-rm
+#                                   once an `rm -f` has been sent to this
+#                                   container, the job's presence check fails
+#                                   outright (exit 1, no output) instead of
+#                                   reporting present/absent (models docker
+#                                   itself being unreachable when the job
+#                                   rechecks a failed rm)
 #   containers/<cid>/exists-check-fail-until
 #                                   the reverse of the above: its content is a
 #                                   call count N (1-based); the presence check
@@ -304,6 +302,7 @@ exec)
 			fi
 			;;
 		"rm -f "*)
+			: >"$W/containers/$cid/.rm-sent"
 			if [ -e "$W/containers/$cid/rm-fail" ]; then
 				exit 1
 			fi
@@ -314,18 +313,17 @@ exec)
 			fi
 			;;
 		"if [ -e "*)
-			thresh_file="$W/containers/$cid/exists-check-fail-after"
+			if [ -f "$W/containers/$cid/exists-check-fail-after-rm" ] && [ -f "$W/containers/$cid/.rm-sent" ]; then
+				exit 1
+			fi
 			until_file="$W/containers/$cid/exists-check-fail-until"
-			if [ -f "$thresh_file" ] || [ -f "$until_file" ]; then
+			if [ -f "$until_file" ]; then
 				count_file="$W/containers/$cid/.exists-check-count"
 				n=0
 				[ -f "$count_file" ] && n="$(cat "$count_file")"
 				n=$((n + 1))
 				printf '%s\n' "$n" >"$count_file"
-				if [ -f "$thresh_file" ] && [ "$n" -gt "$(cat "$thresh_file")" ]; then
-					exit 1
-				fi
-				if [ -f "$until_file" ] && [ "$n" -le "$(cat "$until_file")" ]; then
+				if [ "$n" -le "$(cat "$until_file")" ]; then
 					exit 1
 				fi
 			fi
@@ -1075,14 +1073,7 @@ add_container c-run-u running fake-proxy-image
 mount_volume c-run-u volU /var/log/squid
 printf 'unknown1\nunknown2\n' >"$DOCKER_WORLD/volumes/volU/access.log"
 touch "$DOCKER_WORLD/containers/c-run-u/rm-fail"
-# このコンテナへ送る "if [ -e " 確認は、この実行で以下の順に4回ある
-# （いずれも素通す必要がある）: 1) _process_running 冒頭の前回退避の有無
-# （今回は無い） 2) _flush_file 冒頭での同じ確認（_process_running と
-# 同じ理由で二重に確認する） 3) rotate 後、access.log が開き直ったかの
-# 確認（_wait_for_present） 4) 新しい退避ができたあとの _flush_file 冒頭
-# での有無確認（今回は在る）。5回目（rm 失敗後の確かめ直し）から
-# 確認できなくする。
-printf '4\n' >"$DOCKER_WORLD/containers/c-run-u/exists-check-fail-after"
+touch "$DOCKER_WORLD/containers/c-run-u/exists-check-fail-after-rm"
 
 run_job
 VAULTU="$SBHOME/.local/state/karakuri/egress-log/proju"

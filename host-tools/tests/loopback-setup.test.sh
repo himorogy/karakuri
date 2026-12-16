@@ -1350,10 +1350,14 @@ fi
 
 # 置き場所が同じディレクトリであること。/tmp から mv すると fs をまたぎ得て、
 # そのときの mv は cp + unlink に化けるので原子性が消える。
-if [ "$(dirname "${HOSTS}.karakuri.new")" = "$(dirname "$HOSTS")" ]; then
+# 被テストが実際に staging した先（install の宛先）と mv の src を sudo log
+# から読んで比べる。
+mv_src="$(awk -v h="$HOSTS" '$1 == "mv" && NF == 3 && $3 == h { print $2; exit }' "$SUDO_LOG")"
+install_dst="$(awk -v s="$mv_src" '$1 == "install" && NF == 9 && $9 == s { print $9; exit }' "$SUDO_LOG")"
+if [ -n "$mv_src" ] && [ "$install_dst" = "$mv_src" ] && [ "$(dirname "$mv_src")" = "$(dirname "$HOSTS")" ]; then
 	ok "hosts rename: the staged file sits in the same directory as its target"
 else
-	ng "hosts rename: the staged file is on a different path from its target"
+	ng "hosts rename: the staged file is on a different path from its target (sudo log: $(tr '\n' ';' <"$SUDO_LOG"))"
 fi
 
 if grep -qE "^cp .+ $HOSTS\$" "$SUDO_LOG"; then
