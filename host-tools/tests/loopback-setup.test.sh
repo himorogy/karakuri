@@ -16,9 +16,6 @@
 #      配布物の loopback/ ディレクトリも隣に置き直す（install の探索経路を
 #      そのまま通すため）。
 #
-# このテストは実機の /etc/hosts・/etc/karakuri・/Library/LaunchDaemons を
-# 一切読み書きしない。ifconfig も launchctl も呼ばれない。
-#
 set -uo pipefail
 
 PASS=0
@@ -41,8 +38,7 @@ LOOPBACK_DIST_DIR="$HOST_DIR/loopback"
 DAEMON_SRC="$LOOPBACK_DIST_DIR/karakuri-loopback-aliases"
 PLIST_SRC="$LOOPBACK_DIST_DIR/com.karakuri.loopback-aliases.plist"
 
-# 実装と同じ文字列。マーカーは契約なので、ここが実装とずれたらテストは
-# 「ブロックが見つからない」形で落ちる（それが正しい落ち方）。
+# 実装と同じ文字列。ずれたらテストは「ブロックが見つからない」形で落ちる。
 HOSTS_BEGIN="# BEGIN karakuri (managed) — do not edit by hand"
 HOSTS_END="# END karakuri"
 
@@ -152,9 +148,7 @@ FAKE_INSTALL
 chmod +x "$FAKE_BIN_DIR/install"
 
 # --- フェイク launchctl ---------------------------------------------------------
-# bootout / bootstrap の終了コードを別々に制御する。実装は「bootout の失敗は
-# 正常な経路なので握り、bootstrap の失敗は set -e で止める」という組み立てに
-# なっており、その分岐だけをここで再現する。
+# bootout / bootstrap の終了コードを別々に制御する。
 cat >"$FAKE_BIN_DIR/launchctl" <<'FAKE_LAUNCHCTL'
 #!/usr/bin/env bash
 case "${1:-}" in
@@ -238,7 +232,7 @@ chmod +x "$FAKE_BIN_DIR/grep"
 
 # --- サンドボックス --------------------------------------------------------------
 # テストごとに、偽の root（$ROOT）と、その配下を指すよう書き換えた実装の写しを
-# 作る。書き換えるのは定数の 5 行だけで、ロジックには触れない。
+# 作る。
 SANDBOX_N=0
 ROOT=""
 SCRIPT=""
@@ -267,8 +261,6 @@ new_sandbox() {
 	PLIST_PATH="$ROOT/Library/LaunchDaemons/com.karakuri.loopback-aliases.plist"
 
 	SCRIPT="$base/host/loopback-setup.sh"
-	# HOSTS_BAK を HOSTS より先に並べる。sed の ERE は最長一致だが、
-	# 順序に依存しない形で書いておく方が読み手に優しい。
 	sed -E "s#^(CONF_DIR|DAEMON_DIR|PLIST_PATH|HOSTS_BAK|HOSTS)=\"/#\1=\"${ROOT}/#" \
 		"$LOOPBACK_SETUP_SH" >"$SCRIPT"
 	chmod +x "$SCRIPT"
@@ -279,12 +271,11 @@ new_sandbox() {
 	rewrite_daemon "$DAEMON_SRC" "$DAEMON_SCRIPT"
 	chmod +x "$DAEMON_SCRIPT"
 
-	# 配布物（install が読んで配置する側）の写しも $ROOT 配下を指すよう
-	# 直す。install は配置の前に「daemon が読む設定ファイル」と「plist が
-	# 起動する program」を自分の定数と突き合わせるので、ここだけ実物の
-	# 絶対パスのままにすると、実機では一致している組が不一致として弾かれる。
-	# 実機の状態に近いのは、3 つとも同じ場所を指しているこちらである。
-	# （突合そのものを見るテストは、あとで写しを配布物のまま戻して行う。）
+	# 配布物（install が読んで配置する側）の写しも $ROOT 配下を指すよう直す。
+	# install は配置の前に「daemon が読む設定ファイル」と「plist が起動する
+	# program」を自分の定数と突き合わせるので、ここだけ実物の絶対パスのままに
+	# すると、実機では一致している組が不一致として弾かれる。突合そのものを
+	# 見るテストは、あとで写しを配布物のまま戻して行う。
 	if [ "${1:-}" != "no-dist" ]; then
 		mkdir -p "$SRC_DIR"
 		rewrite_daemon "$DAEMON_SRC" "$SRC_DIR/karakuri-loopback-aliases"
@@ -315,7 +306,6 @@ new_sandbox() {
 }
 
 # rewrite_daemon <src> <dst> — daemon の写しを $ROOT 配下向けに直す。
-# 設定ファイルのパスと、呼び出す ifconfig の絶対パスの 2 つ。
 rewrite_daemon() {
 	sed -e "s#^CONF=/etc/karakuri/loopback-aliases\$#CONF=${CONF}#" \
 		-e "s#/sbin/ifconfig lo0 alias#${FAKE_BIN_DIR}/ifconfig lo0 alias#" \
@@ -500,7 +490,6 @@ else
 	ng "install overwrote the existing config file (now: $(cat "$CONF"))"
 fi
 
-# 設定済みのアドレスはその場で張り直される（再起動を待たせない）。
 for addr in 127.0.1.1 127.0.2.7; do
 	assert_sudo_line "ifconfig lo0 alias $addr up" \
 		"install re-aliases $addr from the existing config file"
@@ -540,9 +529,7 @@ else
 	ng "the placed files have unexpected modes"
 fi
 
-# 比べる相手は $SRC_DIR の写し（＝この sandbox での「配布物」）。実物の
-# 配布物と比べていたのを直したのは、写しの側が $ROOT 配下を指すように
-# 書き換えられているためで、install が中身をいじらないことを見る目的は同じ。
+# 比べる相手は $SRC_DIR の写し（＝この sandbox での「配布物」）。
 if cmp -s "$SRC_DIR/karakuri-loopback-aliases" "$DAEMON_PATH"; then
 	ok "the placed daemon is a verbatim copy of the distributed one"
 else
@@ -574,9 +561,6 @@ assert_sudo_line "launchctl bootstrap system $PLIST_PATH" \
 	"bootstrap runs even after bootout failed"
 
 # --- bootstrap が失敗しても install は最後まで行き、非ゼロで返す -----------------
-# bootout は launchd が job を落とし終える前に戻ることがあり、直後の
-# bootstrap が "already bootstrapped" で落ちる。そこで set -e に止めさせると、
-# plist と daemon は配置済みなのに alias の復元が済んでいない状態で終わる。
 echo "a failing bootstrap still leaves a usable machine, and says so"
 new_sandbox
 seed_conf "127.0.1.1" "127.0.2.7"
@@ -590,7 +574,6 @@ else
 	ng "install bootstrap: a failing bootstrap was swallowed (install exited 0)"
 fi
 
-# 止まらずに最後まで行くこと。ここが元の壊れ方（set -e が即死させる）との差。
 for addr in 127.0.1.1 127.0.2.7; do
 	assert_sudo_line "ifconfig lo0 alias $addr up" \
 		"install bootstrap: $addr is still raised after the bootstrap failed"
@@ -673,7 +656,6 @@ fi
 
 assert_sudo_line "ifconfig lo0 alias 127.0.1.5 up" "the alias is raised on lo0 right away"
 
-# ホスト名は設定ファイルには書かない（/etc/hosts が名前の権威）。
 if grep -q "app.test" "$CONF"; then
 	ng "the config file records hostnames as well as the address"
 else
@@ -880,8 +862,6 @@ else
 fi
 
 # --- ホスト名指定では alias も設定ファイルの行も残る -----------------------------
-# 同じアドレスを、こちらからは見えない別のプロジェクトが使っている
-# かもしれないため。アドレスを消すのは、利用者がアドレスを名指ししたときだけ。
 if grep -qxF -- "127.0.1.5" "$CONF"; then
 	ok "removing a name leaves the address in the config file"
 else
@@ -982,7 +962,6 @@ for step in add-existing-block add-no-block remove-addr remove-name; do
 done
 
 # --- マーカーの対応が壊れていたら、直さずに止める --------------------------------
-# 開始マーカーだけ／終了マーカーだけ／2 組ある／順序が逆、の 4 通り。
 echo "broken markers make the tool refuse to touch /etc/hosts"
 for shape in begin-only end-only two-pairs reversed; do
 	new_sandbox
@@ -1117,12 +1096,8 @@ esac
 # ==============================================================================
 
 # --- 非 macOS ではサブコマンドを問わず、何も変更せず 0 で終わる ------------------
-# 実装は非 Darwin を Windows とみなす。lo0 alias も /etc/hosts の管理ブロック
-# も macOS 固有の迂回策で、
-# Windows では張る意味も書き換える意味も無い（Git Bash の /etc/hosts は
-# Windows の名前解決に使われない）ため、判定を通った時点で即終了する。
-# サブコマンドの解釈より前で止まることを、未知のサブコマンドと引数無しの
-# 2 通りでも確かめる。
+# サブコマンドの解釈より前で止まることを、未知のサブコマンド・引数無し・
+# `-h` の 3 通りでも確かめる。
 #
 # 実装の判定は「Darwin かどうか」の二値なので Linux でも通るが、実測している
 # Windows(Git Bash) の uname 出力（MINGW64_NT-* 系）でも同じ主張を
@@ -1227,8 +1202,6 @@ else
 fi
 
 # --- 空行・# 行・行末のコメント --------------------------------------------------
-# 設定ファイルは手で編集してよいことになっているので、この 3 つは通す必要がある。
-# 最終行に改行が無い場合も読み落とさない（read の `|| [ -n "$line" ]`）。
 echo "the daemon skips blank lines and comments, and reads the last line without a newline"
 new_sandbox
 mkdir -p "$(dirname "$CONF")"
@@ -1257,7 +1230,6 @@ else
 fi
 
 # --- 127. で始まらないアドレスは ifconfig に渡らない ------------------------------
-# ifconfig に渡る値の範囲が実装の 1 箇所で閉じている、というのがこの検査の的。
 echo "the daemon never hands a non-loopback address to ifconfig"
 new_sandbox
 mkdir -p "$(dirname "$CONF")"
@@ -1312,8 +1284,8 @@ case "$CASE_STDERR" in
 esac
 
 # --- 設定ファイルが無いときは何もせず 0 で終わる ---------------------------------
-# install だけ済ませてまだ add していない状態は正常なので、log にエラーを
-# 残さない（毎起動 1 行のエラーを読み飛ばす習慣を作らない）。
+# 設定ファイルが無い状態は正常なので、log にエラーを残さない（毎起動 1 行の
+# エラーを読み飛ばす習慣を作らない）。
 echo "the daemon is a silent no-op without a config file"
 new_sandbox
 
@@ -1340,16 +1312,14 @@ fi
 # ==============================================================================
 # レビューで挙がった壊れ方が再発しないこと
 #
-# ここから下は、1 件ずつ「その壊れ方を起こす状況を作って、起きないこと」を
-# 見る。上の節と重複する検査もあるが、あちらは仕様の記述で、こちらは特定の
-# 壊れ方に対する見張りである。壊れ方の側から書いておかないと、仕様を書き
-# 直したときに一緒に消える。
+# 上の節と重複する検査もあるが、あちらは仕様の記述で、こちらは特定の壊れ方に
+# 対する見張りである。壊れ方の側から書いておかないと、仕様を書き直したときに
+# 一緒に消える。
 # ==============================================================================
 
 # --- /etc/hosts の差し替えが原子的 ------------------------------------------------
 # cp は dst を truncate してから書くので、その途中で落ちると /etc/hosts が
-# 欠けた状態で残り、ホストの名前解決が全面的に止まる。同じディレクトリに
-# 属性を明示した新ファイルを作って mv（＝同一 fs なら rename(2)）で差し替える。
+# 欠けた状態で残り、ホストの名前解決が全面的に止まる。
 echo "/etc/hosts is replaced by rename, never truncated in place"
 new_sandbox
 seed_conf "127.0.1.5"
@@ -1398,8 +1368,6 @@ else
 	ng "hosts rename: ${HOSTS}.karakuri.new survived the rewrite"
 fi
 
-# 差し替えの途中で落ちたとき: /etc/hosts は元のまま残り、置きかけの
-# ファイルは trap が片付ける。
 new_sandbox
 seed_conf "127.0.1.5"
 seed_hosts_with_block "127.0.2.7 other.test"
@@ -1428,9 +1396,7 @@ fi
 export FAKE_MV_FAIL=0
 
 # --- /etc/hosts は 1 回しか読まない -----------------------------------------------
-# マーカーの行番号を決めてから本文を切り出すまでの間に他のプロセスが書くと、
-# 行番号がずれて管理ブロックの外を巻き込む。行番号を数え終えた直後
-# （wc の 2 回目）に 1 行を先頭へ差し込み、表示される中身がずれないことを見る。
+# 行番号を数え終えた直後（wc の 2 回目）に 1 行を先頭へ差し込む。
 echo "the block is cut from the same bytes the line numbers came from"
 new_sandbox
 seed_conf "127.0.1.5"
@@ -1462,8 +1428,6 @@ case "$CASE_STDOUT" in
 esac
 
 # --- grep の「読めなかった」を「無かった」と読まない -----------------------------
-# 区別しないと、読めなかったときに「マーカーが無い」と判断して 2 つ目の
-# 管理ブロックを末尾に足す。
 echo "a grep that fails to read is not the same as a grep that finds nothing"
 new_sandbox
 seed_conf "127.0.1.5"
@@ -1501,9 +1465,7 @@ fi
 assert_no_privileged_ops "marker search: unreadable markers"
 
 # --- 設定ファイルへの追記が末尾改行を確かめる -------------------------------------
-# 雛形の最終行はコメントなので、末尾の改行が無いまま追記すると
-# `…書くこと。127.0.1.1` になり、daemon も list もコメントとして読み飛ばす。
-# add は成功と表示し ifconfig も通るのに、再起動で消え、log にも出ない。
+# 理由は loopback-setup.sh の _conf_append の直上。
 echo "an address appended to a config file with no trailing newline lands on its own line"
 new_sandbox
 mkdir -p "$(dirname "$CONF")"
@@ -1539,8 +1501,7 @@ else
 fi
 
 # --- daemon も 127.0.0.1 を名指しで読み飛ばす -------------------------------------
-# `127.*` は 127.0.0.1 も受理するので、手で書かれると daemon だけが張り、
-# list は「設定にあるのに lo0 に無い」と言い続ける。
+# 理由は karakuri-loopback-aliases の 127.0.0.1 の分岐の直上。
 echo "the daemon skips 127.0.0.1 the same way the front end refuses it"
 new_sandbox
 mkdir -p "$(dirname "$CONF")"
@@ -1650,8 +1611,7 @@ for bad in localhost broadcasthost; do
 done
 
 # --- 名前衝突の検査は 1 箇所だけ --------------------------------------------------
-# 同じ規則とエラー文字列が _body_add にも書かれていた。呼び出し元は cmd_add
-# だけなので到達せず、直すときに片方だけ直る場所になっていた。
+# 規則が 2 箇所にあると、直すときに片方だけ直る場所になる。
 echo "the name-collision rule lives in exactly one place"
 occurrences="$(grep -c "is already mapped to" "$LOOPBACK_SETUP_SH")"
 if [ "$occurrences" = "1" ]; then
@@ -1672,7 +1632,6 @@ else
 	ng "add name collision: the surviving check does not refuse the move"
 fi
 
-# 残した方の検査は特権操作の前にある（＝alias だけ張られた状態を作らない）。
 assert_no_privileged_ops "add name collision: refused name move"
 
 # --- 配置先パスの二重定義を install で突合する ------------------------------------
@@ -1868,7 +1827,6 @@ else
 fi
 
 # --- remove の 2 経路が同じように失敗する -----------------------------------------
-# 元は _remove_addr だけが「/etc/hosts が読めない」を黙って飛ばしていた。
 echo "both remove paths refuse to work with an unreadable /etc/hosts"
 new_sandbox
 seed_conf "127.0.1.5"
@@ -1918,7 +1876,6 @@ else
 fi
 
 # --- 設定ファイルも退避を取る -----------------------------------------------------
-# 利用者の手書きコメントが入る前提のファイルなので、/etc/hosts と同じ扱いにする。
 echo "the config file is backed up before it is rewritten"
 new_sandbox
 seed_conf "127.0.1.5"

@@ -2,11 +2,8 @@
 #
 # Tests for broker-bitwarden.sh.
 #
-# bw CLI なしで走る。`bw` を BROKER_BW_BIN 経由でフェイクスクリプトへ
-# 差し替え、broker 自身のロジック（必須環境変数の検査・複数項目のマージと
-# 並び順・項目単位の失敗の名指し・空 note の検出・セッション鍵が stdout に
-# 混ざらないこと・終了時の lock）だけを検証する。実際の Bitwarden vault の
-# 挙動はここでは見ない。
+# bw CLI なしで走る。`bw` を BROKER_BW_BIN 経由でフェイクへ差し替えるので、
+# 実際の Bitwarden vault の挙動はここでは見ない。
 #
 set -uo pipefail
 

@@ -3,10 +3,8 @@
 # Tests for karakuri.sh.
 #
 # docker daemon なしで走る（dev container に docker socket は無い）。
-# `docker` と `ssh` を PATH 先頭のフェイクスクリプトへ差し替え、karakuri.sh が
-# 呼ぶ prod-run.sh / dev-inject.sh / broker もフェイクへ差し替えて、
-# karakuri.sh 自身のロジック（引数の解決・compose project 名・sh -c を挟む
-# 条件・コンテナ特定の失敗系）だけを検証する。実際の
+# `docker` と `ssh` を PATH 先頭のフェイクスクリプトへ、karakuri.sh が呼ぶ
+# prod-run.sh / dev-inject.sh / broker もフェイクへ差し替えるので、実際の
 # docker compose / ssh / prod-run.sh の挙動はここでは見ない。
 #
 # フェイクの置き方: karakuri.sh は「自分自身が置かれているディレクトリ」から
@@ -90,12 +88,9 @@ FAKE_BROKER
 chmod +x "$FAKE_BIN_DIR/broker-bitwarden.sh"
 
 # --- フェイク docker -----------------------------------------------------------
-# karakuri.sh が docker を呼ぶのは 2 箇所: コンテナ特定 (ps -q --filter
-# label=...)、土台へ入る (exec)。compose ファイルの変数展開に巻き込まれない
-# よう、コンテナ特定は `docker compose ps` ではなく素の `docker ps` を
-# ラベルで絞る形にしてある（実機で GIT_REPO/GIT_REF 未設定のまま
-# `docker compose ps` が interpolation error で落ちた不具合の修正）。
-# サブコマンドで分岐して、それぞれ引数を記録する。
+# コンテナ特定は `docker compose ps` ではなく素の `docker ps` のラベル絞り
+# （理由は karakuri.sh の karakuri-prod-shell の直上）。サブコマンドで分岐して、
+# それぞれ引数を記録する。
 cat >"$FAKE_BIN_DIR/docker" <<'FAKE_DOCKER'
 #!/usr/bin/env bash
 case "${1:-}" in
@@ -125,13 +120,11 @@ chmod +x "$FAKE_BIN_DIR/docker"
 #
 # `ssh -G` だけは別のファイルへ記録する。あれは接続も転送もせず設定を解決
 # するだけの呼び出しで、karakuri-port-forward が「張る／落とす」ために呼ぶ ssh とは
-# 役目が違う。同じログに混ぜると、既存の「1 本目は -O exit である」「-fN が
-# 出た」という検査が呼ばれ方の変化で崩れ、逆に「検査そのものが走っていない」
-# ことを見たい側は -G の行を数え直す羽目になる。
+# 役目が違う。同じログに混ぜると、「1 本目は -O exit である」「-fN が出た」
+# という検査が崩れ、逆に「検査そのものが走っていない」ことを見たい側は
+# -G の行を数え直す羽目になる。
 #
 # FAKE_SSH_STDERR は `ssh -fN` が背面へ回った後に吐く転送エラーの代役。
-# karakuri-port-forward はこれをログファイルへ逃がすので、端末に出ないことと、
-# ログに残ることの両方をこれで見る。
 cat >"$FAKE_BIN_DIR/ssh" <<'FAKE_SSH'
 #!/usr/bin/env bash
 if [ "${1:-}" = "-G" ]; then
@@ -175,15 +168,11 @@ FAKE_IFCONFIG
 chmod +x "$FAKE_BIN_DIR/ifconfig"
 
 # --- フェイク dock.sh / loopback-setup.sh -------------------------------------------
-# karakuri-loopback は引数を素通しするだけの薄いラッパーなので、見るべきものは
-# 「どの引数がそのまま届いたか」と「環境変数を足していないか」の 2 つだけ。
-# 記録の仕方は dev-inject.sh のフェイクと同じにしてある。
+# 記録の仕方は dev-inject.sh のフェイクと同じ。
 #
-# dock.sh は karakuri-dock のオーケストレーションを検証するため、モードごとに
-# 挙動と終了コードを分けてある。呼ばれるたびに FAKE_SEQUENCE_LOG へ
-# `dock:<mode>` を追記するので、karakuri-dock が ensure-running → secrets-ok →
-# (必要なら dev-inject) → port forwarding → 対話シェル の順に呼んでいることを
-# 他のフェイク（dev-inject.sh・ssh）の記録と突き合わせて確認できる。
+# dock.sh はモードごとに挙動と終了コードを分ける。呼ばれるたびに
+# FAKE_SEQUENCE_LOG へ `dock:<mode>` を追記する。dev-inject.sh・ssh のフェイク
+# も同じログへ追記するので、karakuri-dock の呼び出し順を突き合わせて確認できる。
 cat >"$FAKE_BIN_DIR/dock.sh" <<'FAKE_DOCK'
 #!/usr/bin/env bash
 mode="default"
@@ -285,17 +274,13 @@ SHELL_UNDER_TEST=bash
 
 # 正常系の環境をまとめて張る。個々のテストで一部だけ上書き/unset する。
 reset_env() {
-	# $$ は実行全体で不変、$RANDOM は 32768 通りしかないため、reset_env が
-	# 数十回呼ばれる間に過去の一時ファイル名と衝突することがある
-	# （実測: 素の worktree で 40 回中 2 回、衝突した回だけ assert_not_invoked が
-	# 偽陽性で落ちた）。単調増加のカウンタにして、$$ で実行間、カウンタで
-	# 実行内の分離を構造的に保証する。
+	# 一時ファイル名は $$（実行間）と単調増加のカウンタ（実行内）で分離する。
+	# $RANDOM を使わない理由は dock.test.sh の reset_env。
 	_case_seq=$((${_case_seq:-0} + 1))
 	export KARAKURI_SH="$FAKE_BIN_DIR/karakuri.sh"
 	export KARAKURI_PROD_COMPOSE="$COMPOSE_PINNED"
 	unset KARAKURI_ORG KARAKURI_PROD_INSTALL KARAKURI_PROD_RUN KARAKURI_BW_BIN KARAKURI_TOOL_DIR
-	# 既定は単一ファイル運用（上で KARAKURI_PROD_COMPOSE を張っている）。
-	# ディレクトリ運用を見るテストが個別に張る。
+	# 既定は単一ファイル運用。ディレクトリ運用を見るテストが個別に張る。
 	unset KARAKURI_PROD_COMPOSE_DIR
 
 	export FAKE_ARGV_FILE="$WORKDIR/argv.$$.$_case_seq"
@@ -305,19 +290,14 @@ reset_env() {
 	export FAKE_EXEC_ENV_FILE="$WORKDIR/exec-env.$$.$_case_seq"
 	export FAKE_SSH_LOG="$WORKDIR/ssh-log.$$.$_case_seq"
 	export FAKE_SSH_G_LOG="$WORKDIR/ssh-g-log.$$.$_case_seq"
-	# karakuri-dock のオーケストレーション（ensure-running → secrets-ok →
-	# dev-inject → port forwarding → 対話シェル）の呼び出し順を見るための
-	# 共有ログ。dock.sh / dev-inject.sh / ssh のフェイクがそれぞれ 1 行ずつ
-	# 追記する。
 	export FAKE_SEQUENCE_LOG="$WORKDIR/sequence.$$.$_case_seq"
 
 	export FAKE_PS_STDOUT="$BASE_CID"
 	export FAKE_PS_EXIT_CODE=0
 	export FAKE_EXEC_EXIT_CODE=0
 
-	# dock.sh フェイクの既定はどのモードも成功（secrets はすでに注入済み
-	# 扱い = dev-inject を呼ばない）。karakuri-dock のオーケストレーションを
-	# 見るテストが個別に上書きする。
+	# dock.sh フェイクの既定はどのモードも成功（secrets は注入済み扱いで
+	# dev-inject を呼ばない）。
 	unset FAKE_DOCK_EXIT_CODE FAKE_DOCK_ENSURE_EXIT_CODE FAKE_DOCK_SECRETS_OK_EXIT_CODE
 
 	# 既定は「Linux・ssh は全部成功・端末へ何も吐かない」。loopback alias の
@@ -330,15 +310,14 @@ reset_env() {
 	rm -rf "$FAKE_HOME"
 	mkdir -p "$FAKE_HOME/.ssh"
 
-	# karakuri-port-forward の転送エラーログの置き場所。実際の ~/.local/state を
-	# 触らせないために、毎回 FAKE_HOME の下へ向け直す（未設定時の既定を見る
-	# テストだけがこれを unset する）。
+	# 未設定時の既定を見るテストだけがこれを unset する。
 	export XDG_STATE_HOME="$FAKE_STATE_HOME"
 }
 
 # run_case <function> [args...] — karakuri.sh を source して、渡した関数を
-# 1 回呼ぶ。HOME はフェイクへ差し替える（port forwarding の後始末が
-# ~/.ssh を触るため。ついでに zsh の起動ファイルの影響も受けない）。
+# 1 回呼ぶ。HOME はフェイクへ差し替える（XDG_STATE_HOME 未設定時の既定
+# `$HOME/.local/state` を実際の場所にしないため、また zsh の起動ファイルの
+# 影響を受けないため）。
 # 結果は CASE_RC / CASE_STDOUT / CASE_STDERR に残す。
 CASE_RC=0
 CASE_STDOUT=""
@@ -469,9 +448,7 @@ assert_sequence_lacks() {
 }
 
 # assert_sequence_order <first> <second> <description> — FAKE_SEQUENCE_LOG の
-# 中で <first> を含む行が <second> を含む行より前にあることを見る
-# (karakuri-dock が ensure-running → secrets-ok → dev-inject → port
-# forwarding → 対話シェル の順で呼んでいることを確認するため)。
+# 中で <first> を含む行が <second> を含む行より前にあることを見る。
 assert_sequence_order() {
 	local first="$1" second="$2" desc="$3" l1 l2
 	l1="$(grep -nF -- "$first" "$FAKE_SEQUENCE_LOG" 2>/dev/null | head -1 | cut -d: -f1)"
@@ -768,7 +745,6 @@ karakuri-prod-run acme/app "$1" deploy' karakuri-test "$BASE_SHA" >"$out" 2>"$er
 	assert_env_has "BROKER_BW_ITEM=env/acme/shared/prod,env/acme/prod" \
 		"[$s] the -e prod item order matches the existing prod-launch convention"
 
-	# 差し替え点であることの確認: 同名の関数を後から定義すると、そちらが使われる。
 	echo "[$s] karakuri-run's broker resolution is replaceable, same as the other functions"
 	reset_env
 	local out err
@@ -820,9 +796,6 @@ karakuri-run -b acme -- echo hi' karakuri-test >"$out" 2>"$err"; then
 	fi
 
 	# --- karakuri-dock: オーケストレーション ---------------------------------------
-	# 起動 → 未注入なら注入 → port forwarding → 対話シェル、の順に呼ぶことを
-	# FAKE_SEQUENCE_LOG（dock.sh / dev-inject.sh / ssh の各フェイクが 1 行ずつ
-	# 追記する共有ログ）で確認する。
 	echo "[$s] karakuri-dock calls dock.sh with -p/-s/-w verbatim, never assembling names"
 	reset_env
 	run_case karakuri-dock -p myproj-dev -s worker -w /workspaces/myproj
@@ -850,11 +823,9 @@ karakuri-run -b acme -- echo hi' karakuri-test >"$out" 2>"$err"; then
 	assert_sequence_lacks "dev-inject" \
 		"[$s] dev-inject is not called when --secrets-ok already succeeds"
 
-	# -H を省略したとき、karakuri-dock は -p の値をそのまま ssh Host として
-	# 使う（compose project 名からさらに何かを組み立てたり削ったりしない）。
 	# ここがずれると PORT-FORWARDING.md / example/README.md が案内する ssh
 	# Host と食い違い、`LocalForward` を書いていても「転送を持たないホスト」
-	# と誤診断される（実際に踏んだ不具合）。
+	# と誤診断される。
 	if has_line "$FAKE_SSH_G_LOG" "-G myproj"; then
 		ok "[$s] the port-forward check queries 'ssh -G' with the -p value verbatim when -H is omitted"
 	else
@@ -866,9 +837,6 @@ karakuri-run -b acme -- echo hi' karakuri-test >"$out" 2>"$err"; then
 		ng "[$s] 'ssh -fN' is started against the -p value verbatim when -H is omitted (log: $(cat "$FAKE_SSH_LOG" 2>/dev/null))"
 	fi
 
-	# 同じ対応関係を、compose project 名がすでに `-dev` を含む場合でも見る。
-	# `-p` の値をそのまま使うのであれば host は `myproj-dev` になり、`-dev`
-	# を剥がした `myproj` にはならない。
 	reset_env
 	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
 	run_case karakuri-dock -p myproj-dev
@@ -885,8 +853,6 @@ karakuri-run -b acme -- echo hi' karakuri-test >"$out" 2>"$err"; then
 		ng "[$s] 'ssh -fN' targets 'myproj-dev', matching the -p value exactly (log: $(cat "$FAKE_SSH_LOG" 2>/dev/null))"
 	fi
 
-	# -H は -p から独立に ssh Host 名を指定する。渡した名前がそのまま ssh
-	# へ行き、-p 側の値がどこにも漏れていないことを見る。
 	echo "[$s] karakuri-dock -H uses the given name verbatim"
 	reset_env
 	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
@@ -1058,10 +1024,7 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	assert_stderr_has "cannot find 'dock.sh'" "[$s] the error names dock.sh as the missing script"
 
 	# 置いてあるが実行ビットが落ちている場合。ファイル自体は探索で見つかるので、
-	# 置き場所ではなく mode を名指しする分岐に入る必要がある。配布物が mode
-	# 100644 のまま渡ったことが実際にあり、「置き場所が違う」としか言わない
-	# 文面のせいで、置いてある場所と KARAKURI_TOOL_DIR を疑う時間が生まれた。
-	# 直し方 (chmod +x) までを文面に含める。
+	# 置き場所ではなく mode を名指しする分岐に入る必要がある。
 	reset_env
 	chmod -x "$FAKE_BIN_DIR/host-run.sh"
 	run_case karakuri-run -b acme -- echo hi
@@ -1078,9 +1041,8 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 		"[$s] nothing is executed when host-run.sh is not executable"
 
 	# --- 薄いラッパー（loopback） ---------------------------------------------------
-	# karakuri-loopback は _karakuri_tool でスクリプトを引き、引数をそのまま
-	# 渡すだけ。引数の検査も usage もスクリプト側の仕事なので、ここで見るのは
-	# 「素通しであること」と「余計な環境変数を足していないこと」の 2 点になる。
+	# 引数の検査も usage もスクリプト側の仕事なので、ここで見るのは素通しで
+	# あることと、余計な環境変数を足していないことだけ。
 	echo "[$s] loopback passes its arguments straight through"
 	reset_env
 	run_case karakuri-loopback add 127.0.1.1 foo.test
@@ -1112,10 +1074,7 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 		ok "[$s] loopback-setup.sh is called without arguments, leaving usage to the script"
 	fi
 
-	# スクリプトが無いときは _karakuri_tool のエラーで止まる。実行ビットを
-	# 落とすだけでは足りない（PATH を引く側は、シェルによっては実行ビットの
-	# 無いファイルも見つけてくる）ので、ファイルごと退避する。これで
-	# KARAKURI_TOOL_DIR 側と PATH 側の両方から同時に外れる。
+	# ファイルごと退避する理由は、上の karakuri-dock の dock.sh 欠落の検査の直上。
 	reset_env
 	mv "$FAKE_BIN_DIR/loopback-setup.sh" "$WORKDIR/loopback-setup.sh.hidden"
 	run_case karakuri-loopback list
@@ -1148,8 +1107,7 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 			ng "[$s] docker exec argv is missing '$expected'"
 		fi
 	done
-	# MSYS_NO_PATHCONV=1 が無いと、Git Bash(MSYS2) が -w /src を Windows
-	# パスへ変換してしまう（実機で踏んだ不具合と同型。dock.sh の対策に揃える）。
+	# 理由は karakuri-prod-shell の MSYS_NO_PATHCONV の直上。
 	if [ -f "$FAKE_EXEC_ENV_FILE" ] && [ "$(cat "$FAKE_EXEC_ENV_FILE")" = "MSYS_NO_PATHCONV=1" ]; then
 		ok "[$s] docker exec receives MSYS_NO_PATHCONV=1"
 	else
@@ -1177,12 +1135,8 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	run_case karakuri-prod-shell acme/app
 	assert_rc_nonzero "[$s] prod-shell rejects a repo name containing '/'"
 
-	# 実機で踏んだ不具合そのもの: 別の端末から prod-shell だけを叩くとき、
-	# 土台を起動した端末で渡した GIT_REPO / GIT_REF はそこには無い。以前の
-	# 実装は `docker compose ps` で compose ファイルを読ませていたため、
-	# environment 節の `${GIT_REPO:?...}` がここで展開されて落ちていた。
-	# 素の `docker ps --filter label=...` はこの展開を経由しないので、
-	# これらが未設定でも成功する。
+	# 別の端末から prod-shell だけを叩くとき、土台を起動した端末で渡した
+	# GIT_REPO / GIT_REF はそこには無い。理由は karakuri-prod-shell の直上。
 	echo "[$s] prod-shell does not need GIT_REPO/GIT_REF, unlike the compose-based lookup it replaced"
 	reset_env
 	unset GIT_REPO GIT_REF
@@ -1199,9 +1153,6 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	assert_stderr_has "KARAKURI_PROD_COMPOSE" "[$s] the error names KARAKURI_PROD_COMPOSE"
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] prod-run.sh is not invoked without a compose file"
 
-	# prod-shell は compose ファイルを読まずコンテナのラベルだけで引くので、
-	# KARAKURI_PROD_COMPOSE が無くても成功する（これも実機の不具合の一部:
-	# 別端末では KARAKURI_PROD_COMPOSE 自体を張っていないこともある）。
 	reset_env
 	unset KARAKURI_PROD_COMPOSE
 	run_case karakuri-prod-shell app
@@ -1220,9 +1171,8 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	assert_stderr_has "Usage:" "[$s] prod-base without a sha prints usage"
 
 	# --- プロジェクトごとの compose ファイル -------------------------------------------
-	# compose ファイルはプロジェクトごとに 1 枚持ち、置き場所ごと、どの dev
-	# container にも mount しないホスト上の git repo に置く。karakuri.sh 側は
-	# repo 名から使うファイルを引く（引けなければ止める）。
+	# compose ファイルはプロジェクトごとに 1 枚持ち、どの dev container にも
+	# mount しないホスト上の git repo に置く。
 	echo "[$s] the compose file is resolved from the repository name"
 	reset_env
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
@@ -1322,17 +1272,12 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	fi
 
 	# --- 転送エラーをログへ逃がす --------------------------------------------------
-	# `ssh -fN` は背面へ回った後も端末の stderr を掴み続けるので、転送先の dev
-	# サーバが落ちていると `connect_to ...: failed.` が端末に出続ける。転送
-	# そのものは壊れていないため畳むのは過剰で、出力先を端末から外すしかない。
-	# ただし黙らせきると失敗の理由まで消えるので、失敗時だけは末尾を見せる。
+	# 理由は karakuri-port-forward の `ssh -fN` の直上。
 	echo "[$s] pf keeps the ssh -fN stderr in a per-host log file"
 	local pf_log
 	pf_log="$FAKE_STATE_HOME/karakuri/port-forward-devc-app.log"
 
-	# 成功したときは端末に何も出さない。実機で困るのは「ssh -fN は成功した
-	# のに、背面へ回った後の転送エラーが端末に出続ける」という形なので、
-	# 成功側でも stderr を吐かせて黙ることを見る。
+	# 成功側でも ssh に stderr を吐かせて、端末が黙ることを見る。
 	reset_env
 	export FAKE_SSH_STDERR="connect_to localhost port 4301: failed."
 	run_case karakuri-port-forward devc-app
@@ -1366,9 +1311,8 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	assert_stderr_has "karakuri-port-forward: 'ssh -fN devc-app' failed." \
 		"[$s] the general error message is printed after the log tail"
 
-	# 2 回目は追記であること。上書きだと、転送が転び続けている間の経緯
-	# （どのポートが何回失敗したか）が毎回消える。reset_env は FAKE_HOME ごと
-	# 作り直すので、ここでは意図的に挟まない。
+	# 上書きだと失敗の経緯（どのポートが何回失敗したか）が消える。reset_env は
+	# FAKE_HOME ごと作り直すので、ここでは意図的に挟まない。
 	run_case karakuri-port-forward devc-app
 	if [ "$(grep -cF -- "$FAKE_SSH_STDERR" "$pf_log" 2>/dev/null)" = "2" ]; then
 		ok "[$s] a second failure is appended to the log, not written over it"
@@ -1376,7 +1320,6 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 		ng "[$s] a second failure is appended to the log, not written over it (log: $(cat "$pf_log" 2>/dev/null))"
 	fi
 
-	# XDG_STATE_HOME が無い環境では XDG の既定（~/.local/state）へ落とす。
 	reset_env
 	unset XDG_STATE_HOME
 	export FAKE_SSH_EXIT_CODE=1
@@ -1419,9 +1362,6 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 		ng "[$s] the forward is started once every bind address is present"
 	fi
 
-	# 足りないときは失敗する。合わせて「落としてから失敗していない」ことも
-	# 見る: 検査を後ろに置くと、張り直しに失敗しただけのつもりが、それまで
-	# 生きていた転送まで巻き添えで消える。
 	reset_env
 	: >"$FAKE_HOME/.ssh/cm-devc-app"
 	export FAKE_UNAME_S=Darwin
@@ -1432,9 +1372,8 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	assert_rc_nonzero "[$s] pf fails on Darwin when the bind address is missing from lo0"
 	assert_stderr_has "127.0.1.1" "[$s] the error names the address that is missing"
 	assert_stderr_has "karakuri-loopback add 127.0.1.1" "[$s] the error says how to add it"
-	# ssh はこの経路では 1 度も呼ばれない（-G は別ファイルに記録している）。
-	# これが「-fN が走っていない」と「-O exit で古い master を落としていない」を
-	# 同時に押さえる。
+	# FAKE_SSH_LOG は -G を含まない（フェイク ssh の節）ので、これが -fN と
+	# -O exit の両方が走っていないことを同時に押さえる。
 	assert_not_invoked "$FAKE_SSH_LOG" "[$s] neither 'ssh -fN' nor 'ssh -O exit' runs when the check fails"
 	if [ -e "$FAKE_HOME/.ssh/cm-devc-app" ]; then
 		ok "[$s] the existing control socket is left in place when the check fails"
@@ -1442,8 +1381,6 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 		ng "[$s] the existing control socket is left in place when the check fails"
 	fi
 
-	# 前方一致で通してしまわないこと。127.0.1.10 が載っていても 127.0.1.1 の
-	# 代わりにはならない。
 	reset_env
 	export FAKE_UNAME_S=Darwin
 	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
@@ -1453,8 +1390,8 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	assert_rc_nonzero "[$s] an address that is only a prefix of one on lo0 counts as missing"
 	assert_stderr_has "127.0.1.1 is not on lo0" "[$s] the near-miss error still names the address that is missing"
 
-	# fail open その 1: `ssh -G` が失敗したら黙って先へ進む。出力の綴りは
-	# OpenSSH の版に依存しうるので、読み取れないことを転送の可否に繋げない。
+	# ssh -G の出力の綴りは OpenSSH の版に依存しうるので、読み取れないことを
+	# 転送の可否に繋げない（fail open）。
 	reset_env
 	export FAKE_UNAME_S=Darwin
 	export FAKE_SSH_G_EXIT_CODE=1
@@ -1468,7 +1405,6 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 		ng "[$s] a failing 'ssh -G' says nothing (stderr: $CASE_STDERR)"
 	fi
 
-	# fail open その 2: localforward の行が 1 つも無いとき。
 	reset_env
 	export FAKE_UNAME_S=Darwin
 	FAKE_SSH_G_STDOUT="$(printf 'user someone\nport 22')"
@@ -1521,7 +1457,6 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	assert_stdout_has "/opt/bw" "[$s] karakuri-help shows the current value of KARAKURI_BW_BIN"
 
 	# KARAKURI_PROD_INSTALL / KARAKURI_PROD_RUN は reset_env が unset している。
-	# 既定値だけを見せる誤りではなく「今は未設定」を見せていることを確認する。
 	assert_stdout_has "KARAKURI_PROD_INSTALL (任意): (unset" \
 		"[$s] karakuri-help marks unset KARAKURI_PROD_INSTALL as unset, not just its default"
 	assert_stdout_has "KARAKURI_PROD_RUN (任意): (unset" \
@@ -1540,8 +1475,6 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	assert_stdout_has "KARAKURI_PROD_RUN (任意): npm run" \
 		"[$s] karakuri-help shows a multi-word KARAKURI_PROD_RUN as set"
 
-	# 「どちらか一方が要る」関係の 2 つは、両方が一覧に出て現在値も見えること。
-	# 片方だけを見て「未設定だから壊れている」と読む誤りを避けるための表示。
 	reset_env
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
 	run_case karakuri-help

@@ -94,8 +94,6 @@
 # `docker exec <cid> sh -c '<script>'` rewrites the fixed path /var/log/squid
 # in <script> to the container's fake fs root and then really runs it with
 # `sh -c`, so mv/cat/rm/test behave for real against the fixture files.
-# `docker kill <cid>` recreates an empty access.log if the old one was moved
-# away, mirroring what SIGUSR1 does to a live squid.
 #
 set -uo pipefail
 
@@ -225,10 +223,6 @@ ps)
 		*) shift ;;
 		esac
 	done
-	# <kind>-fail-after/<vol> の内容は、何回目の呼び出しから失敗させるか
-	# （1 始まり）。_find_proxy_container と _process_stopped は同じ
-	# `docker ps` の形を別々に呼ぶので、片方だけを通して片方だけ失敗させる
-	# テストにはこの数え上げが要る（exists-check-fail-after と同じ形）。
 	if [ "$all" -eq 1 ]; then
 		kind=ps-all
 	else
@@ -259,10 +253,8 @@ ps)
 	exit 0
 	;;
 kill)
-	# docker kill --signal=USR1 <cid> — squid が egress-proxy のイメージで
-	# PID 1 として動くため、squid -k rotate ではなく SIGUSR1 を直接送る
-	# （karakuri-proxy-log-export の _signal_rotate を参照）。--signal の
-	# 値そのものは見ない——ジョブはこの形でしか呼ばない。
+	# --signal の値そのものは見ない——ジョブはこの形でしか呼ばない
+	# （SIGUSR1 を使う理由は karakuri-proxy-log-export の _signal_rotate）。
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
 		--signal=*) shift ;;
@@ -277,18 +269,11 @@ kill)
 		exit 1
 	fi
 	if [ -e "$W/containers/$cid/rotate-fail-effective" ]; then
-		# docker kill が非ゼロを返しても、コンテナの中の squid は実際には
-		# 開き直していることがある。そのずれを再現するため、本当に
-		# 開き直したうえで失敗を返す。
 		mkdir -p "$root/var/log/squid"
 		[ -e "$root/var/log/squid/access.log" ] || : >"$root/var/log/squid/access.log"
 		exit 1
 	fi
 	if [ -e "$W/containers/$cid/rotate-delay" ]; then
-		# rotate（SIGUSR1）はシグナルを送って戻るだけで、squid が実際に
-		# 新しいファイルを開き直すまでには間があることがある。ここでは
-		# 開き直しをテストが手で起こすまで起こさない——access.log を
-		# 作らずに成功で返す。
 		exit 0
 	fi
 	# access.log を移動してから rotate を送った場合だけ、squid は
@@ -313,9 +298,6 @@ exec)
 				exit 1
 			fi
 			if [ -e "$W/containers/$cid/mv-fail-effective" ]; then
-				# docker exec が非ゼロを返しても、コンテナの中の mv は
-				# 実際には効いていることがある。そのずれを再現する
-				# ため、本当に mv したうえで失敗を返す。
 				rewritten="$(printf '%s' "$script" | sed "s#/var/log/squid#${root}/var/log/squid#g")"
 				sh -c "$rewritten"
 				exit 1
@@ -326,25 +308,12 @@ exec)
 				exit 1
 			fi
 			if [ -e "$W/containers/$cid/rm-fail-effective" ]; then
-				# docker exec がデーモンとの接続断などで非ゼロを返しても、
-				# コンテナの中の rm は実際に効いていることがある。その
-				# ずれを再現するため、本当に rm したうえで失敗を返す。
 				rewritten="$(printf '%s' "$script" | sed "s#/var/log/squid#${root}/var/log/squid#g")"
 				sh -c "$rewritten"
 				exit 1
 			fi
 			;;
 		"if [ -e "*)
-			# docker 自身がデーモンに繋がらない・コンテナが無いとき
-			# 終了コード 1 で終わる、ジョブ側の _file_state が
-			# present/absent のどちらとも区別できない状態を模す
-			# ——標準出力を何も出さずに失敗で終わる。
-			#
-			# exists-check-fail-after の内容は、何回目の呼び出しから
-			# 失敗させるか（1 始まり）。_flush_file は同じコンテナ・同じ
-			# パスに対してこの確認を複数回呼ぶ（前回の退避の有無、rm
-			# 失敗後の確かめ直し）ので、最初の呼び出しだけ素通す形も
-			# テストに要る。
 			thresh_file="$W/containers/$cid/exists-check-fail-after"
 			until_file="$W/containers/$cid/exists-check-fail-until"
 			if [ -f "$thresh_file" ] || [ -f "$until_file" ]; then
@@ -356,18 +325,12 @@ exec)
 				if [ -f "$thresh_file" ] && [ "$n" -gt "$(cat "$thresh_file")" ]; then
 					exit 1
 				fi
-				# exists-check-fail-until の内容は、何回目の呼び出しまで
-				# 失敗させるか（1 始まり）。exists-check-fail-after とは
-				# 逆向き——「最初は確かめられず、少し経ってから確かめ
-				# られるようになる」(一過性の不調が直る) 場合を模す。
 				if [ -f "$until_file" ] && [ "$n" -le "$(cat "$until_file")" ]; then
 					exit 1
 				fi
 			fi
 			;;
 		"if [ -d "*)
-			# _find_proxy_container が squid の log ディレクトリの有無を
-			# 確認するときの呼び出し。exists-check-fail-after と同じ形。
 			if [ -e "$W/containers/$cid/dir-check-fail" ]; then
 				exit 1
 			fi
@@ -510,7 +473,7 @@ run_setup() { # run_setup <argv...> -> sets RC/STDOUT/STDERR
 	rm -f "$out" "$err"
 }
 
-run_job() { # run_job -> sets RC/STDOUT/STDERR; invokes the job source directly, as the manual `run` does (no --scheduled)
+run_job() { # run_job -> sets RC/STDOUT/STDERR; invokes the job source directly (no --scheduled)
 	local out err
 	out="$(mktemp)"
 	err="$(mktemp)"
@@ -791,7 +754,7 @@ add_volume vol1 proj1
 add_container c-proxy running fake-proxy-image
 mount_volume c-proxy vol1 /var/log/squid
 # 同じボリュームを ro で mount しているだけの dev 風コンテナも同時に走って
-# いる状態を混ぜる。squid の log ディレクトリを持たないので選ばれない。
+# いる状態を混ぜる（選ばれない理由は _find_proxy_container）。
 add_container c-dev running fake-dev-image
 mount_volume c-dev vol1 /var/log/egress-proxy
 printf 'line1\nline2\nline3\n' >"$DOCKER_WORLD/volumes/vol1/access.log"
@@ -816,7 +779,6 @@ else
 	ng "running: the vault filename matches access-<YYYYMMDDTHHMMSSZ>.log.gz (got '$(basename "$GZ1")')"
 fi
 
-# 2 回目の実行: 新しい行だけが次のファイルへ入り、前回の行と重複しない。
 printf 'line4\nline5\n' >"$DOCKER_WORLD/volumes/vol1/access.log"
 run_job
 assert_eq "running second run: exits 0" "$RC" "0"
@@ -863,9 +825,6 @@ add_container c-run-c running fake-proxy-image
 mount_volume c-run-c volC /var/log/squid
 touch "$DOCKER_WORLD/containers/c-run-c/dir-check-fail"
 printf 'keep1\nkeep2\n' >"$DOCKER_WORLD/volumes/volC/access.log"
-# このボリュームを停止中のコンテナも mount している。稼働中のコンテナが
-# 書き手かどうか確認できなかったとき、ここへ落ちて代わりに読んでしまうと、
-# 稼働中の squid がまだ書いている行を失う。
 add_container c-stopped-c stopped fake-proxy-image
 mount_volume c-stopped-c volC
 
@@ -979,9 +938,6 @@ touch "$DOCKER_WORLD/containers/c-run-g/rotate-fail-effective"
 run_job
 assert_eq "rotate effective failure: exits non-zero (partial)" "$([ "$RC" -ne 0 ] && echo nonzero)" "nonzero"
 assert_true "rotate effective failure: recorded as export-failed" status_has "volume.volG=export-failed:projg"
-# rotate は docker kill の報告とは裏腹に実際には開き直していたので、access.log は
-# 新しい空のファイルのはず。打ち消しの mv で古い内容を上書きしていたら
-# ここが古い内容のままになる。
 assert_eq "rotate effective failure: access.log is the fresh empty file, not rolled back" "$(cat "$DOCKER_WORLD/volumes/volG/access.log")" ""
 assert_eq "rotate effective failure: the old content is in the stash, not lost" "$(cat "$DOCKER_WORLD/volumes/volG/access.log.export")" "$(printf 'old1\nold2')"
 assert_false "rotate effective failure: nothing was written to the vault yet" test -d "$SBHOME/.local/state/karakuri/egress-log/projg"
@@ -999,9 +955,7 @@ touch "$DOCKER_WORLD/containers/c-run-m/mv-fail-effective"
 run_job
 assert_eq "mv effective failure: first run exits non-zero (partial)" "$([ "$RC" -ne 0 ] && echo nonzero)" "nonzero"
 assert_true "mv effective failure: first run is recorded as export-failed" status_has "volume.volM=export-failed:projm"
-# mv は実際には効いていたので、access.log は無く、退避ファイルに前回の
-# 内容が入っているはず。squid はこの名前のファイルへ書き続けている体で、
-# もう1行足す。
+# squid がこの名前のファイルへ書き続けている体で、もう1行足す。
 assert_false "mv effective failure: access.log does not exist (the mv really happened)" test -e "$DOCKER_WORLD/volumes/volM/access.log"
 printf 'mvline3\n' >>"$DOCKER_WORLD/volumes/volM/access.log.export"
 rm -f "$DOCKER_WORLD/containers/c-run-m/mv-fail-effective"
@@ -1058,8 +1012,6 @@ add_container c-run-x running fake-proxy-image
 mount_volume c-run-x volX /var/log/squid
 printf 'neverwait1\nneverwait2\n' >"$DOCKER_WORLD/volumes/volX/access.log"
 touch "$DOCKER_WORLD/containers/c-run-x/rotate-delay"
-# access.log を一度も作らない——上限に達するまで squid が開き直さない
-# ケースを模す。
 
 run_job
 assert_eq "rotate timeout: exits non-zero (partial)" "$([ "$RC" -ne 0 ] && echo nonzero)" "nonzero"
@@ -1084,8 +1036,6 @@ VAULTD="$SBHOME/.local/state/karakuri/egress-log/projd"
 assert_eq "rm failure: the vault file written before the failed rm is removed again" "$(find "$VAULTD" -name 'access-*.log.gz' 2>/dev/null | wc -l)" "0"
 assert_true "rm failure: the stash file is left in place for the next run" test -e "$DOCKER_WORLD/volumes/volD/access.log.export"
 
-# 次の実行では rm が通るようにしてから走らせる。前回の分がもう一度保管庫に
-# 入るなら重複、1 回だけ入るなら直った、という形で区別できる。
 rm -f "$DOCKER_WORLD/containers/c-run-d/rm-fail"
 run_job
 ALL_D="$(for f in "$VAULTD"/access-*.log.gz; do [ -e "$f" ] && gunzip -c "$f"; done)"
@@ -1113,9 +1063,6 @@ else
 	ng "rm effective failure: the vault file holds the original lines"
 fi
 assert_false "rm effective failure: the stash file really is gone (rm had worked)" test -e "$DOCKER_WORLD/volumes/volE/access.log.export"
-# docker exec が中身の rm には関係なく失敗を返しただけなので、こちら側は
-# 確認できた成功として扱ってよい——result が ok のままであることが
-# 「確かめられたときは成功にする」側の分岐を通った証拠になる。
 assert_eq "rm effective failure: exits 0 (confirmed success, not a false failure)" "$RC" "0"
 assert_true "rm effective failure: recorded as a normal successful export" status_has "volume.volE=running:proje:2"
 

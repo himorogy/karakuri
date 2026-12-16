@@ -2,10 +2,8 @@
 #
 # Tests for host-run.sh.
 #
-# broker はフェイクの実行ファイルへ差し替える。host-run.sh 自身のロジック
-# （必須環境変数の検査・古い鍵の削除・broker の呼び出しと終了コードの検査・
-# dotenv パースの失敗報告・逐語での exec）だけを検証する。実際の broker の
-# 認可プロセスはここでは見ない。
+# broker はフェイクの実行ファイルへ差し替える。実際の broker の認可プロセスは
+# ここでは見ない。
 #
 set -uo pipefail
 
@@ -33,8 +31,7 @@ trap 'rm -rf "$WORKDIR"' EXIT
 BROKER_OK="$WORKDIR/broker-ok"
 cat >"$BROKER_OK" <<'FAKE_BROKER_OK'
 #!/usr/bin/env bash
-# 呼ばれるたびに1行追記する。broker が1回だけ呼ばれることを見るため
-# （呼び出し回数は認可プロンプト・vault sync の回数として利用者に見える）。
+# 呼ばれるたびに1行追記する（呼び出し回数を数えるため）。
 [ -z "${BROKER_CALL_LOG:-}" ] || printf 'call\n' >>"$BROKER_CALL_LOG"
 printf 'DOTENV_PRIVATE_KEY_PROD=newval\nFOO=bar\n'
 FAKE_BROKER_OK
@@ -55,9 +52,7 @@ true
 FAKE_BROKER_EMPTY
 chmod +x "$BROKER_EMPTY"
 
-# 1 行目は正常、2 行目が壊れている（'=' を持たない）。壊れた行の内容
-# ("supersecretvalue-should-not-appear") が出力へ一切反射されないことを
-# 見るための fixture。
+# 1 行目は正常、2 行目が壊れている（'=' を持たない）。
 BROKER_BAD_LINE="$WORKDIR/broker-bad-line"
 cat >"$BROKER_BAD_LINE" <<'FAKE_BROKER_BAD_LINE'
 #!/usr/bin/env bash
@@ -78,8 +73,8 @@ env >"${MARKER_ENV_FILE:?}"
 RECORD_CMD_EOF
 chmod +x "$RECORD_CMD"
 
-# run_case <env assignments...> -- <argv...> — 現在 export 済みの環境で
-# host-run.sh を走らせる。結果は CASE_RC / CASE_STDOUT / CASE_STDERR に残す。
+# run_case <argv...> — 現在 export 済みの環境で host-run.sh を走らせる。
+# 結果は CASE_RC / CASE_STDOUT / CASE_STDERR に残す。
 CASE_RC=0
 CASE_STDOUT=""
 CASE_STDERR=""
@@ -181,9 +176,6 @@ else
 fi
 
 # --- 否定対照: broker が非ゼロで終わるとコマンドを一度も起動しない --------------
-# 上の 4 ケース (HOST_BROKER 未設定・broker 非ゼロ・broker 空出力・コマンド
-# 未指定) をまとめて見る対照。個々のケースは上で確認済みなので、ここでは
-# 「一度も起動しない」という結論だけをまとめて確かめる。
 echo "negative control: none of the four rejection cases ever invokes the command"
 for case_setup in "unset:HOST_BROKER" "broker:$BROKER_FAIL" "broker:$BROKER_EMPTY" "nocommand:"; do
 	reset_env

@@ -3,11 +3,9 @@
 # Tests for dev-inject.sh.
 #
 # docker daemon なしで走る（dev container に docker socket は無い）。
-# `docker` を PATH 先頭のフェイクスクリプトへ差し替え、broker もフェイクの
-# 実行ファイルへ差し替えて、dev-inject.sh 自身のロジック（引数拒否・必須
-# 環境変数の検査・コンテナ特定の失敗系・pipefail の実効性・stdin の中継・
-# 失敗原因の切り分け）だけを検証する。実際の docker compose / exec や
-# コンテナ内の取込スクリプトの挙動はここでは見ない。
+# `docker` を PATH 先頭のフェイクスクリプトへ、broker もフェイクの実行
+# ファイルへ差し替えるので、実際の docker compose / exec やコンテナ内の
+# 取込スクリプトの挙動はここでは見ない。
 #
 set -uo pipefail
 
@@ -34,12 +32,11 @@ FAKE_BIN_DIR="$WORKDIR/bin"
 mkdir -p "$FAKE_BIN_DIR"
 
 # --- フェイク docker -----------------------------------------------------------
-# dev-inject.sh は docker を 2 回呼ぶ: `docker compose -p <p> ps -q <svc>`
-# （コンテナ特定）と `docker exec -i <cid> ...`（注入）。サブコマンドで
-# 分岐し、それぞれ引数を 1 行 1 引数で記録する。ps の出力（コンテナ id）は
+# compose（コンテナ特定）と exec（注入）をサブコマンドで分岐し、それぞれ
+# 引数を 1 行 1 引数で記録する。ps の出力（コンテナ id）は
 # FAKE_COMPOSE_PS_STDOUT、終了コードは FAKE_COMPOSE_EXIT_CODE /
 # FAKE_EXEC_EXIT_CODE で制御する。exec 側は標準入力をまるごとファイルへ
-# 落とす。実 docker には一切触れない。
+# 落とす。
 cat >"$FAKE_BIN_DIR/docker" <<'FAKE_DOCKER'
 #!/usr/bin/env bash
 case "${1:-}" in
@@ -98,11 +95,8 @@ BASE_CID="cafe0123deadbeef"
 
 # 正常系の環境をまとめて張る。個々のテストで一部だけ上書き/unset する。
 reset_env() {
-	# $$ は実行全体で不変、$RANDOM は 32768 通りしかないため、reset_env が
-	# 数十回呼ばれる間に過去の一時ファイル名と衝突することがある
-	# （実測: 素の worktree で 40 回中 2 回、衝突した回だけ assert_not_invoked が
-	# 偽陽性で落ちた）。単調増加のカウンタにして、$$ で実行間、カウンタで
-	# 実行内の分離を構造的に保証する。
+	# 一時ファイル名は $$（実行間）と単調増加のカウンタ（実行内）で分離する。
+	# $RANDOM を使わない理由は dock.test.sh の reset_env。
 	_case_seq=$((${_case_seq:-0} + 1))
 	export DEV_BROKER="$BROKER_OK"
 	export DEV_COMPOSE_PROJECT="acme"
@@ -283,8 +277,7 @@ else
 	ng "fake docker exec was never invoked (no stdin file)"
 fi
 
-# MSYS_NO_PATHCONV=1 が無いと、Git Bash(MSYS2) が /usr/local/bin/... を
-# Windows パスへ変換してしまう（実機で踏んだ不具合）。
+# 理由は dev-inject.sh の MSYS_NO_PATHCONV の直上。
 if [ -f "$FAKE_EXEC_ENV_FILE" ] && [ "$(cat "$FAKE_EXEC_ENV_FILE")" = "MSYS_NO_PATHCONV=1" ]; then
 	ok "docker exec receives MSYS_NO_PATHCONV=1"
 else
@@ -324,10 +317,6 @@ case "$CASE_STDERR" in
 esac
 
 # --- SIGPIPE regression: broker=141 (SIGPIPE) + docker 非ゼロ -----------------
-#     docker が先に失敗して stdin を閉じると broker は SIGPIPE (141) で
-#     落ちる。真の原因は docker であり、broker の 141 はその症状に過ぎない
-#     ため、docker の終了コードで終了し、メッセージも docker を原因として
-#     示すべき (regression)。
 echo "broker 141 (SIGPIPE) + docker non-zero: docker is reported as the cause"
 reset_env
 export DEV_BROKER="$BROKER_141"
@@ -352,9 +341,8 @@ case "$CASE_STDERR" in
 esac
 
 # --- 両方非ゼロ (141 以外) regression: 両方の終了コードが出る ------------------
-#     broker が (SIGPIPE 以外の理由で) 非ゼロ、かつ docker も非ゼロのとき、
 #     どちらが「本当の」原因かは機械的に決められないため、両方の終了コード
-#     をメッセージに出す (regression)。
+#     をメッセージに出す。
 echo "broker non-zero (not 141) + docker non-zero: both exit codes are shown"
 reset_env
 export DEV_BROKER="$BROKER_FAIL" # exit 7

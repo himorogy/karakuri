@@ -2,10 +2,6 @@
 #
 # Tests for host-tools/shims/_dotenvx.
 #
-# 実体の dotenvx はフェイクへ差し替える。Windows 用の _dotenvx.cmd の検査は
-# cmd.exe を要するためここには無く、.github/workflows/ci.yml の Windows
-# ジョブが持つ。
-#
 set -uo pipefail
 
 PASS=0
@@ -31,8 +27,7 @@ FAKE_BIN_DIR="$WORKDIR/bin"
 mkdir -p "$FAKE_BIN_DIR"
 
 # プロジェクトが自前で用意した版がある環境を模す。呼ばれたら引数と
-# environ を記録し、鍵の値が引数にも environ にも出ていることを確認できる
-# ようにする。
+# environ を記録する。
 cat >"$FAKE_BIN_DIR/dotenvx" <<'FAKE_DOTENVX'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"${FAKE_ARGV_FILE:?}"
@@ -87,10 +82,7 @@ case "$CASE_STDERR" in
 esac
 
 # --- 否定対照: 改行を含む値を持つ無関係な変数だけでは通らない ------------------
-# `env | grep '^DOTENV_PRIVATE_KEY'` のような行走査は、無関係な変数の値に
-# 改行が含まれていると、その改行より後ろの断片が別の行として鍵名に前方一致
-# してしまう（PEM・JSON・CI 由来の値で普通に起きる）。私鍵は environ に1つも
-# 無いのに実体が起動して rc=0 になる、という実測された不具合をここで固定する。
+# 行走査が誤って通る理由は shims/_dotenvx の awk の直上にある。
 echo "negative control: an unrelated variable whose value merely contains a newline does not satisfy the key check"
 reset_env
 FAKE_MULTILINE_VALUE="$(printf 'x\nDOTENV_PRIVATE_KEY_INJECTED=1')"
@@ -153,7 +145,7 @@ case "$CASE_STDERR" in
 *) ok "通し: 鍵の値が出力に出ていない (stderr)" ;;
 esac
 
-# --- 鍵の値は検査もされず、shim 自身の argv/stdout にも現れない ------------------
+# --- 鍵の値は検査されない: 別のサフィックスの鍵でも通る ------------------------
 echo "the shim does not inspect the key's value; only its presence matters"
 reset_env
 export DOTENV_PRIVATE_KEY_LOCAL="another-stub-value"

@@ -3,10 +3,9 @@
 # Tests for prod-run.sh.
 #
 # docker daemon なしで走る（dev container に docker socket は無い）。
-# `docker` を PATH 先頭のフェイクスクリプトへ差し替え、broker もフェイクの
-# 実行ファイルへ差し替えて、prod-run.sh 自身のロジック（必須環境変数の
-# 検査・usage・pipefail の実効性・引数の受け渡し・stdin の中継）だけを
-# 検証する。実際の docker compose / entrypoint の挙動はここでは見ない。
+# `docker` を PATH 先頭のフェイクスクリプトへ、broker もフェイクの実行
+# ファイルへ差し替えるので、実際の docker compose / entrypoint の挙動は
+# ここでは見ない。
 #
 set -uo pipefail
 
@@ -36,7 +35,7 @@ mkdir -p "$FAKE_BIN_DIR"
 # 呼ばれた引数を 1 行 1 引数で記録する（printf '%s\n' "$@" は各引数を
 # そのまま 1 行にするので、スペースを含む引数が誤って分割されていないかを
 # 行の内容そのもので確認できる）。標準入力はまるごとファイルへ落とす。
-# 終了コードは FAKE_DOCKER_EXIT_CODE で制御する。実 docker には一切触れない。
+# 終了コードは FAKE_DOCKER_EXIT_CODE で制御する。
 #
 # `pull` の回は記録先を分ける。既存の argv / stdin / env の記録が
 # 起動の回だけを指す前提を保つため。
@@ -97,11 +96,8 @@ BASE_GIT_REF="1234567890abcdef1234567890abcdef12345678" # 40 桁 hex
 
 # 正常系の環境をまとめて張る。個々のテストで一部だけ上書き/unset する。
 reset_env() {
-	# $$ は実行全体で不変、$RANDOM は 32768 通りしかないため、reset_env が
-	# 数十回呼ばれる間に過去の一時ファイル名と衝突することがある
-	# （実測: 素の worktree で 40 回中 2 回、衝突した回だけ assert_not_invoked が
-	# 偽陽性で落ちた）。単調増加のカウンタにして、$$ で実行間、カウンタで
-	# 実行内の分離を構造的に保証する。
+	# 一時ファイル名は $$（実行間）と単調増加のカウンタ（実行内）で分離する。
+	# $RANDOM を使わない理由は dock.test.sh の reset_env。
 	_case_seq=$((${_case_seq:-0} + 1))
 	export PROD_COMPOSE_FILE="$BASE_COMPOSE_FILE"
 	export PROD_BROKER="$BROKER_OK"
@@ -194,10 +190,6 @@ case "$CASE_STDERR" in
 esac
 
 # --- SIGPIPE regression: broker=141 (SIGPIPE) + docker 非ゼロ -----------------
-#     docker が先に失敗して stdin を閉じると broker は SIGPIPE (141) で
-#     落ちる。真の原因は docker であり、broker の 141 はその症状に過ぎない
-#     ため、docker の終了コードで終了し、メッセージも docker を原因として
-#     示すべき (regression)。
 echo "broker 141 (SIGPIPE) + docker non-zero: docker is reported as the cause"
 reset_env
 export PROD_BROKER="$BROKER_141"
@@ -222,9 +214,8 @@ case "$CASE_STDERR" in
 esac
 
 # --- 両方非ゼロ (141 以外) regression: 両方の終了コードが出る ------------------
-#     broker が (SIGPIPE 以外の理由で) 非ゼロ、かつ docker も非ゼロのとき、
 #     どちらが「本当の」原因かは機械的に決められないため、両方の終了コード
-#     をメッセージに出す (regression)。
+#     をメッセージに出す。
 echo "broker non-zero (not 141) + docker non-zero: both exit codes are shown"
 reset_env
 export PROD_BROKER="$BROKER_FAIL" # exit 7
@@ -281,8 +272,7 @@ else
 	ng "fake docker was never invoked (no stdin file)"
 fi
 
-# MSYS_NO_PATHCONV=1 が無いと、Git Bash(MSYS2) がタスク引数の先頭の `/`
-# を Windows パスへ変換してしまう（実機で踏んだ不具合）。
+# 理由は prod-run.sh の MSYS_NO_PATHCONV の直上。
 if [ -f "$FAKE_DOCKER_ENV_FILE" ] && [ "$(cat "$FAKE_DOCKER_ENV_FILE")" = "MSYS_NO_PATHCONV=1" ]; then
 	ok "docker receives MSYS_NO_PATHCONV=1"
 else
@@ -336,8 +326,6 @@ else
 fi
 
 # --- GIT_REF が 40 桁 hex でない (既定): 早期に拒否される ---------------------
-#     entrypoint 側が権威であり拒否するようになったため、ラッパー側も
-#     docker を起動する前に同じ既定で早期に落とす。
 echo "non-sha GIT_REF is rejected by default"
 reset_env
 export GIT_REF="main"
