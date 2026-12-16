@@ -341,6 +341,38 @@ run_case() {
 	rm -f "$out" "$err"
 }
 
+# run_case_redefined <definitions> <function> [args...] — karakuri.sh を
+# source した後に <definitions>（関数の再定義を書いたシェルの文字列）を評価
+# してから、渡した関数を 1 回呼ぶ。結果は run_case と同じく CASE_* に残す。
+run_case_redefined() {
+	local out err
+	out="$(mktemp)"
+	err="$(mktemp)"
+	# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
+	if PATH="$FAKE_BIN_DIR:$PATH" HOME="$FAKE_HOME" \
+		"$SHELL_UNDER_TEST" -c '. "$KARAKURI_SH" || exit 90; eval "$1"; shift; "$@"' \
+		karakuri-test "$@" >"$out" 2>"$err"; then
+		CASE_RC=0
+	else
+		CASE_RC=$?
+	fi
+	CASE_STDOUT="$(cat "$out")"
+	CASE_STDERR="$(cat "$err")"
+	rm -f "$out" "$err"
+}
+
+# run_case_without_script <script> <function> [args...] — $FAKE_BIN_DIR の
+# <script> を退避した状態で run_case を回し、戻してから返る。復元は呼び出し
+# 側のアサーションより前に済むので、アサーションが落ちても後続のケースは
+# script のある状態で走る。
+run_case_without_script() {
+	local script="$1"
+	shift
+	mv "$FAKE_BIN_DIR/$script" "$WORKDIR/$script.hidden"
+	run_case "$@"
+	mv "$WORKDIR/$script.hidden" "$FAKE_BIN_DIR/$script"
+}
+
 # --- アサーション ----------------------------------------------------------------
 
 # `--` は grep への必須引数。"-p" や "-c" のように先頭が "-" の期待値を
@@ -556,22 +588,12 @@ run_suite() {
 	fi
 
 	# 差し替え点であることの確認: 同名の関数を後から定義すると、そちらが使われる。
-	# 関数を再定義してから呼ぶ必要があるので、run_case は使わずに直接回す。
 	reset_env
-	local out err
-	out="$(mktemp)"
-	err="$(mktemp)"
 	# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
-	if PATH="$FAKE_BIN_DIR:$PATH" HOME="$FAKE_HOME" \
-		"$SHELL_UNDER_TEST" -c '. "$KARAKURI_SH" || exit 90
-karakuri-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
-karakuri-broker-command() { printf "/opt/other-broker\n"; }
-karakuri-prod-run acme/app "$1" deploy' karakuri-test "$BASE_SHA" >"$out" 2>"$err"; then
-		ok "[$s] a replaced broker implementation still runs"
-	else
-		ng "[$s] a replaced broker implementation still runs (stderr: $(cat "$err"))"
-	fi
-	rm -f "$out" "$err"
+	run_case_redefined 'karakuri-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
+karakuri-broker-command() { printf "/opt/other-broker\n"; }' \
+		karakuri-prod-run acme/app "$BASE_SHA" deploy
+	assert_rc_zero "[$s] a replaced broker implementation still runs"
 
 	assert_env_has "OTHER_BROKER_REF=prod/app" "[$s] the replaced karakuri-broker-env decides the broker environment"
 	assert_env_has "PROD_BROKER=/opt/other-broker" "[$s] the replaced karakuri-broker-command decides the broker path"
@@ -747,20 +769,11 @@ karakuri-prod-run acme/app "$1" deploy' karakuri-test "$BASE_SHA" >"$out" 2>"$er
 
 	echo "[$s] karakuri-run's broker resolution is replaceable, same as the other functions"
 	reset_env
-	local out err
-	out="$(mktemp)"
-	err="$(mktemp)"
 	# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
-	if PATH="$FAKE_BIN_DIR:$PATH" HOME="$FAKE_HOME" \
-		"$SHELL_UNDER_TEST" -c '. "$KARAKURI_SH" || exit 90
-karakuri-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
-karakuri-broker-command() { printf "/opt/other-broker\n"; }
-karakuri-run -b acme -- echo hi' karakuri-test >"$out" 2>"$err"; then
-		ok "[$s] a replaced broker implementation still runs under karakuri-run"
-	else
-		ng "[$s] a replaced broker implementation still runs under karakuri-run (stderr: $(cat "$err"))"
-	fi
-	rm -f "$out" "$err"
+	run_case_redefined 'karakuri-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
+karakuri-broker-command() { printf "/opt/other-broker\n"; }' \
+		karakuri-run -b acme -- echo hi
+	assert_rc_zero "[$s] a replaced broker implementation still runs under karakuri-run"
 
 	assert_env_has "OTHER_BROKER_REF=dev/acme" "[$s] the replaced karakuri-broker-env decides karakuri-run's broker environment"
 	assert_env_has "HOST_BROKER=/opt/other-broker" "[$s] the replaced karakuri-broker-command decides karakuri-run's broker path"
@@ -929,20 +942,11 @@ karakuri-run -b acme -- echo hi' karakuri-test >"$out" 2>"$err"; then
 	echo "[$s] karakuri-dock passes the broker key to a redefined karakuri-broker-env"
 	reset_env
 	export FAKE_DOCK_SECRETS_OK_EXIT_CODE=1
-	local out err
-	out="$(mktemp)"
-	err="$(mktemp)"
 	# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
-	if PATH="$FAKE_BIN_DIR:$PATH" HOME="$FAKE_HOME" \
-		"$SHELL_UNDER_TEST" -c '. "$KARAKURI_SH" || exit 90
-karakuri-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
-karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }
-karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
-		ok "[$s] karakuri-dock succeeds with a redefined karakuri-broker-env"
-	else
-		ng "[$s] karakuri-dock succeeds with a redefined karakuri-broker-env (stderr: $(cat "$err"))"
-	fi
-	rm -f "$out" "$err"
+	run_case_redefined 'karakuri-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
+karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
+		karakuri-dock up -p myproj-dev -b myproj
+	assert_rc_zero "[$s] karakuri-dock succeeds with a redefined karakuri-broker-env"
 
 	assert_env_has "OTHER_BROKER_REF=dev/myproj" \
 		"[$s] the redefined karakuri-broker-env receives -b, not the -p value"
@@ -1016,9 +1020,7 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	# 無いファイルも見つけてくる）ので、ファイルごと退避する。これで
 	# KARAKURI_TOOL_DIR 側と PATH 側の両方から同時に外れる。
 	reset_env
-	mv "$FAKE_BIN_DIR/dock.sh" "$WORKDIR/dock.sh.hidden"
-	run_case karakuri-dock -p myproj
-	mv "$WORKDIR/dock.sh.hidden" "$FAKE_BIN_DIR/dock.sh"
+	run_case_without_script dock.sh karakuri-dock -p myproj
 
 	assert_rc_nonzero "[$s] karakuri-dock fails when dock.sh cannot be found"
 	assert_stderr_has "cannot find 'dock.sh'" "[$s] the error names dock.sh as the missing script"
@@ -1076,9 +1078,7 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 
 	# ファイルごと退避する理由は、上の karakuri-dock の dock.sh 欠落の検査の直上。
 	reset_env
-	mv "$FAKE_BIN_DIR/loopback-setup.sh" "$WORKDIR/loopback-setup.sh.hidden"
-	run_case karakuri-loopback list
-	mv "$WORKDIR/loopback-setup.sh.hidden" "$FAKE_BIN_DIR/loopback-setup.sh"
+	run_case_without_script loopback-setup.sh karakuri-loopback list
 
 	assert_rc_nonzero "[$s] loopback fails when loopback-setup.sh cannot be found"
 	assert_stderr_has "cannot find 'loopback-setup.sh'" "[$s] the error names loopback-setup.sh as the missing script"
@@ -1175,6 +1175,7 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	# mount しないホスト上の git repo に置く。
 	echo "[$s] the compose file is resolved from the repository name"
 	reset_env
+	unset KARAKURI_PROD_COMPOSE
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
 	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy
 
@@ -1183,13 +1184,12 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 		"[$s] <repo>.yaml under the directory is the compose file"
 
 	reset_env
+	unset KARAKURI_PROD_COMPOSE
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
 	run_case karakuri-prod-run acme/legacy "$BASE_SHA" deploy
 	assert_env_has "PROD_COMPOSE_FILE=$COMPOSE_DIR_OK/legacy.yml" "[$s] <repo>.yml is used when <repo>.yaml is absent"
 
-	# reset_env は単一ファイル運用を張ったままなので、上の 2 件も実は
-	# 「両方設定された状態」を通っている。優先順位が意図であることを名前で
-	# 残しておかないと、あれは偶然だったのかが後から読めない。
+	# 両方設定された状態を意図して張り、優先順位を固定する。
 	reset_env
 	export KARAKURI_PROD_COMPOSE="$COMPOSE_PINNED"
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
@@ -1201,6 +1201,7 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 
 	echo "[$s] an ambiguous or missing compose file stops the run"
 	reset_env
+	unset KARAKURI_PROD_COMPOSE
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_BOTH"
 	run_case karakuri-prod-run acme/dup "$BASE_SHA" deploy
 
@@ -1210,6 +1211,7 @@ karakuri-dock up -p myproj-dev -b myproj' karakuri-test >"$out" 2>"$err"; then
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] prod-run.sh is not invoked when two candidates exist"
 
 	reset_env
+	unset KARAKURI_PROD_COMPOSE
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
 	run_case karakuri-prod-run acme/absent "$BASE_SHA" deploy
 

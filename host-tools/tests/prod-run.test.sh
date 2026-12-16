@@ -113,25 +113,19 @@ reset_env() {
 }
 
 # run_case <argv...> — 現在 export 済みの環境と、PATH 先頭のフェイク docker
-# で prod-run.sh を走らせる。結果は CASE_RC / CASE_STDOUT / CASE_STDERR に
-# 残す。CASE_STDOUT は現状どのアサーションも見ないが、失敗時に手で調べる
-# 用途のために残す。
+# で prod-run.sh を走らせる。結果は CASE_RC / CASE_STDERR に残す。
 CASE_RC=0
-CASE_STDOUT=""
 CASE_STDERR=""
 run_case() {
-	local out err
-	out="$(mktemp)"
+	local err
 	err="$(mktemp)"
-	if PATH="$FAKE_BIN_DIR:$PATH" bash "$PROD_RUN_SH" "$@" >"$out" 2>"$err"; then
+	if PATH="$FAKE_BIN_DIR:$PATH" bash "$PROD_RUN_SH" "$@" >/dev/null 2>"$err"; then
 		CASE_RC=0
 	else
 		CASE_RC=$?
 	fi
-	# shellcheck disable=SC2034 # kept for manual debugging; no assertion reads it
-	CASE_STDOUT="$(cat "$out")"
 	CASE_STDERR="$(cat "$err")"
-	rm -f "$out" "$err"
+	rm -f "$err"
 }
 
 # --- 必須環境変数が欠けたとき非ゼロ終了する（4 種それぞれ） -------------------
