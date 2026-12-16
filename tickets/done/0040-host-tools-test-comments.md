@@ -1,5 +1,5 @@
 ---
-status: open
+status: close
 type: docs
 base: main
 targets:
@@ -13,6 +13,7 @@ targets:
   - host-tools/tests/host-shim.test.sh
   - host-tools/tests/broker-bitwarden.test.sh
   - host-tools/loopback-setup.sh
+  - host-tools/loopback/karakuri-loopback-aliases  # 拡張: テスト側が参照するコメントに同じ事実誤りが残っていた（PR レビューで指示）
 bundle:
   - 0038-host-tools-readme
   - 0039-host-tools-script-comments
@@ -116,7 +117,7 @@ PR 本文に 1 件 1 行で挙げ、着地後に backlog の Issue へ積むか�
 ### やらないこと
 
 - コードの変更（上の「コードを直す対象」を含む）。アサーション名・`echo` の見出し・フェイクの出力文字列も変えない
-- `loopback-setup.sh` の、上の「事実誤り」に挙げた 2 箇所以外のコメント。ほかのスクリプトのコメントも触らない（0039 で整理済み）
+- `loopback-setup.sh` の、上の「事実誤り」に挙げた 2 箇所以外のコメント。ほかのスクリプトのコメントも触らない（0039 で整理済み）。ただし `karakuri-loopback-aliases` の 127.0.0.1 の分岐の直上のコメントは、`loopback-setup.test.sh:1541〜1543` と同じ事実誤りを持ち、テスト側がそこを参照するので直す（PR レビューで指示）
 - `host-tools/README.md` と `images/devcontainer-base/PORT-FORWARDING.md` の編集
 - 説明コメントが欠けている箇所への追記。この枚は既存コメントの剪定だけを扱う
 - 保留に挙げた仮定の実測

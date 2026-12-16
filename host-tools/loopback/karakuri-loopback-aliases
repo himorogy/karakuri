@@ -53,8 +53,8 @@ while IFS= read -r line || [ -n "$line" ]; do
 
 	# 127.0.0.1 は名指しで読み飛ばす。下の `127.*` はこれも受理してしまうが、
 	# loopback-setup.sh（_check_addr と list）は 127.0.0.1 を管理対象から外している。
-	# 食い違ったまま手で設定ファイルへ書かれると、daemon だけが起動時に張り、
-	# `karakuri-loopback list` は「設定にあるのに lo0 に無い」と警告を出し続ける。
+	# 食い違ったまま手で設定ファイルへ書かれると、daemon だけが 127.0.0.1 に
+	# alias を張りに行く。
 	case "$addr" in
 	127.0.0.1)
 		echo "karakuri-loopback-aliases: skipping '${addr}' from ${CONF}: 127.0.0.1 is always on lo0, so there is nothing to alias — it is not managed by this tool" >&2
