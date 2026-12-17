@@ -59,8 +59,9 @@ runtime-base から継承するものを含む。以下で挙げる `ARG` のう
   （`curl` と `jq` は上の行と `node:26-trixie` に含まれる）
 - egress-guard 本体: `/usr/local/bin/init-project-firewall.sh`（`images/shared/egress-guard`、ビルド元コミットのソースそのもの）と
   `/etc/sudoers.d/node-firewall`
-- `crit`（bind は crit 既定の `127.0.0.1` のまま。`CRIT_PORT=4588` をイメージが固定、
-  更新チェック無効。根拠と上書き方法は [PORT-FORWARDING.md](./PORT-FORWARDING.md)）
+- `crit`（bind は crit 既定の `127.0.0.1` のまま、
+  更新チェック無効。ポートはイメージに置かず、compose の `environment:` で決める。
+  根拠と上書き方法は [PORT-FORWARDING.md](./PORT-FORWARDING.md)「crit のポート」）
 - `openssh-server` + `/usr/local/sbin/sshd-inetd`（ホストからの SSH port forwarding 用。
   listen する sshd は起動せず、`docker exec` の ProxyCommand から inetd モードで使う。
   ホスト鍵は初回接続時にコンテナごとに生成。認可鍵は karakuri-dock up が注入する

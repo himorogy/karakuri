@@ -1,5 +1,5 @@
 ---
-status: open
+status: close
 type: docs
 base: main
 targets:
@@ -14,6 +14,7 @@ targets:
   - images/devcontainer-base/examples/docker-compose.yaml
   - .devcontainer/devcontainer.json
   - .devcontainer/docker-compose.yaml
+  - images/devcontainer-base/README.md # 拡張: PR レビューで CRIT_PORT の記述の食い違いを直す指示
 bundle:
   - 0080-devcontainer-base-migration-archive
   - 0081-devcontainer-base-comments
@@ -108,6 +109,10 @@ WHAT / WHY に分ける前に、全ブロックに次の 2 門を掛ける。
 - `tests/git-identity.test.sh:191` の「実測: rc=4」。起草の場で jq-1.7 は `echo 'not json' | jq -r .x` に rc=5 を返した。イメージ内の jq の版では確かめていない。値を書かずに「非ゼロ」と書く
 - `Dockerfile:128〜133` の「旧来の 0.0.0.0 上書きを廃止した」は経緯なので落とす
 
+### PR レビューで足した修正
+
+- `images/devcontainer-base/README.md`「収録物」の crit の項が「`CRIT_PORT=4588` をイメージが固定」と書くが、`Dockerfile` は `CRIT_PORT` を置かず、compose の `environment:` に任せている。README の記述を `Dockerfile` に合わせて直す（PR レビューで人間が指示した）
+
 ### 保留（触らない）
 
 確かめていない仮定を理由にしているコメント。直すには実測が要るので、この枚では触らず、PR 本文の保留一覧に載せる。
@@ -136,7 +141,7 @@ PR 本文に 1 件 1 行で挙げ、着地後に起票するかを人間が決�
 ### やらないこと
 
 - コードの変更（上の「コードを直す対象」を含む）。設定値・`container_name`・label の値・出力文字列も変えない
-- `images/devcontainer-base/README.md`・`PORT-FORWARDING.md`・`images/shared/egress-guard/README.md` の編集。畳み先として指すだけで、節が足りなくても書き足さない。README の付け替えは 0080 の領分
+- `images/devcontainer-base/README.md`・`PORT-FORWARDING.md`・`images/shared/egress-guard/README.md` の編集。畳み先として指すだけで、節が足りなくても書き足さない。README の付け替えは 0080 の領分（例外は上の「PR レビューで足した修正」の 1 件）
 - `Dockerfile:48` の `docs/prod-secret-isolation-design.md §4.5`（実体は `docs/archive/` にある）、`:125` の「設計書 §2.1」、`:219` の「設計書 §4.3 rev.6」。どれも runtime-base の archive を指すので、その archive を精読する runtime-base の束で扱う
 - `.devcontainer/docker-compose.yaml` の egress-proxy の pin（1.1.0。タグには 1.1.1 がある）の見直し。選んだ理由（logformat の拡充を含む最初の版）は今も真なので、コメントは直さない
 - 説明コメントが欠けている箇所への追記。この枚は既存コメントの剪定だけを扱う
