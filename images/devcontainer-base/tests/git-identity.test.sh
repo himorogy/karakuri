@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 #
-# bin/git-identity-setup の identity 導出を docker なしで検証する。
+# bin/git-identity-setup を docker なしで検証する。
 #
-# fetch_account_json は GIT_IDENTITY_SETUP_FETCH_CMD が指す実行ファイルの
-# 出力に差し替えられるので、gh api や /run/secrets を使わずに組み立て側
-# (apply_identity) だけを固定できる。git config の読み書きは GIT_CONFIG_GLOBAL
-# で一時ファイルへ隔離し、実行環境の ~/.gitconfig に触れない。
+# 取得は GIT_IDENTITY_SETUP_FETCH_CMD (bin 冒頭のコメント) で差し替え、git config の
+# 読み書きは GIT_CONFIG_GLOBAL で一時ファイルへ隔離して、実行環境の ~/.gitconfig に
+# 触れない。
 #
 set -uo pipefail
 
@@ -83,7 +82,6 @@ else
 fi
 rm -rf "$t"
 
-# 表示名が無いアカウントではログイン名へ落ちる。
 t="$(mktemp -d)"
 : >"$t/global.gitconfig"
 fetch="$(make_fetch "$t" '{"login":"octocat","id":583231,"name":null,"email":null}')"
@@ -96,10 +94,9 @@ else
 fi
 rm -rf "$t"
 
-# 表示名の \ がそのまま author 名になる。jq の抽出を @tsv にすると値中の
-# \ がエスケープされ、位置で取り出す側 (cut) はそれを復元しないため
-# user.name に \\ が残る回帰があった (¯\_(ツ)_/¯ は GitHub の
-# プロフィール名として珍しくない)。
+# 表示名の \ を含む名前 (¯\_(ツ)_/¯ は GitHub のプロフィール名として珍しくない)。
+# jq の抽出に @tsv を使うと壊れる。理由は bin/git-identity-setup の apply_identity の
+# コメント。
 t="$(mktemp -d)"
 : >"$t/global.gitconfig"
 fetch="$(make_fetch "$t" '{"login":"octocat","id":583231,"name":"¯\\_(ツ)_/¯"}')"
@@ -141,7 +138,6 @@ else
 fi
 rm -rf "$t"
 
-# 否定対照: 既存値が導出値と一致していれば警告は出ない (報告の1行は出る)。
 t="$(mktemp -d)"
 git config --file "$t/global.gitconfig" user.name "The Octocat"
 git config --file "$t/global.gitconfig" user.email "583231+octocat@users.noreply.github.com"
@@ -188,10 +184,8 @@ fi
 rm -rf "$t"
 
 # --- 4b. 取得は成功したが、中身がアカウント情報として読めない -----------------------
-#     jq が非 JSON を渡されると parse error で非ゼロ終了する (実測: rc=4)。抽出を
-#     1 箇所にまとめて拾わないと、この分岐を経ずに理由の1行も出さず落ちる回帰。
-#     login/id を欠く JSON、空出力も identity 不変・rc=0 という同じ結果になる
-#     ことを併せて見る。
+#     jq が非 JSON を渡されると parse error で非ゼロ終了する。抽出を 1 箇所に
+#     まとめて拾わないと、この分岐を経ずに理由の1行も出さず落ちる回帰。
 for payload in 'not json at all' '{}' ''; do
     t="$(mktemp -d)"
     git config --file "$t/global.gitconfig" user.name "Untouched"
@@ -211,11 +205,9 @@ for payload in 'not json at all' '{}' ''; do
 done
 
 # --- 5. 取得部を差し替えた状態で導出結果が固定される ------------------------------
-#     同じ差し替え出力で 2 回実行しても、書き込まれる identity は 1 バイトも
-#     変わらない。apply_identity は既存の user.name / user.email
-#     (cur_name / cur_email) も入力に取り、1 回目の実行でそれが変わるため、
-#     ここで固定しているのは冪等性 (同じ応答なら 2 回目も同じ値へ落ち着く)
-#     であって純粋性ではない。
+#     apply_identity は既存の user.name / user.email (cur_name / cur_email) も入力に
+#     取り、1 回目の実行でそれが変わるため、固定しているのは冪等性であって純粋性
+#     ではない。
 t="$(mktemp -d)"
 : >"$t/global.gitconfig"
 fetch="$(make_fetch "$t" '{"login":"hubot","id":1,"name":"Hubot","email":"hubot@example.com"}')"
@@ -268,9 +260,7 @@ fi
 rm -rf "$t"
 
 # --- 7. 片方だけ設定済みの状態から両方が設定される (台帳には載らない仕様) --------
-#     利用者が手で片方だけ入れた状態を含むと第1文が誤って広くなるため裁可で
-#     台帳から落とした。仕様としては正しいのでテストは残す。理由は
-#     tickets/done/0018a-git-identity-after-inject.md を参照。
+#     台帳に載せない理由は tickets/done/0018a-git-identity-after-inject.md を参照。
 t="$(mktemp -d)"
 git config --file "$t/global.gitconfig" user.name "Only Name Set"
 fetch="$(make_fetch "$t" '{"login":"octocat","id":583231,"name":"The Octocat","email":null}')"
@@ -294,7 +284,6 @@ marker="$t/marker"
 printf 'tokenA' >"$tokenfile"
 touch -m -d '2020-01-01 00:00:00' "$tokenfile"
 
-# fetch-a.sh は呼び出しのたびに $counter へ1行足してから account を返す。
 {
     printf '#!/bin/sh\n'
     printf 'printf x >> "%s"\n' "$counter"
@@ -313,7 +302,7 @@ else
     ng "否定対照: 同じトークンのままなら identity は変わらない (fetch呼び出し回数=$count name=$name)"
 fi
 
-# 短絡 (2 回目で $counter が増えていない) が実際に起きたことを自分で確かめたうえで、報告が黙らないことを見る。
+# 短絡 (2 回目で $counter が増えていない) が実際に起きたことを確かめてから、報告を見る。
 if [ "$count" -eq "$count_before" ] && printf '%s\n' "$out" | grep -q "user.name=The Octocat"; then
     ok "取得を省略する起動でも報告は出る"
 else
@@ -348,8 +337,7 @@ fi
 rm -rf "$t"
 
 # --- 10. 取得を有界時間で打ち切る (台帳には載らない要求) --------------------------
-#     応答しない fetch を短いタイムアウトで打ち切り、identity に触れず 0 で
-#     終わることだけを見る。台帳に載らない理由は tickets/done を参照。
+#     台帳に載せない理由は tickets/done を参照。
 t="$(mktemp -d)"
 git config --file "$t/global.gitconfig" user.name "Untouched"
 git config --file "$t/global.gitconfig" user.email "untouched@example.com"

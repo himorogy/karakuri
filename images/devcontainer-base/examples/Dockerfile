@@ -2,18 +2,14 @@
 # .devcontainer/Dockerfile としてコピーし、<your-project> と firewall.json を差し替える。
 
 # 浮動タグ :4 を参照する。メジャー内の改善は再ビルドで自動的に取り込まれる。
-# 再現性の要求が強いプロジェクト（規制対応など）だけ digest pin に切り替える。
+# digest pin に切り替える場合（README「既知のトレードオフ」）:
 #   FROM ghcr.io/himorogy/devcontainer-base@sha256:...
 FROM ghcr.io/himorogy/devcontainer-base:4
 
 # --- egress-guard ---------------------------------------------------------------
-# OS パッケージ・スクリプト本体 (/usr/local/bin/init-project-firewall.sh)・sudoers は
-# base に入っている。プロジェクト側で要るのは実効設定だけ。
-#
 # 実効設定は /etc/egress-guard 固定。探索は行わない。
 # firewall.json は .devcontainer/ に置き、ビルドコンテキストに合わせてパスを調整する。
 #
-# base は USER=node で終わっているため、root 作業の前後で明示的に切り替える。
 # COPY したファイルは root 所有で入るが、node が書き換えられる状態だと
 # {"mode":"audit"} への差し替えで防御を無効化できてしまうため、権限を明示する。
 USER root
@@ -32,5 +28,4 @@ RUN chown -R root:root /etc/egress-guard \
 USER node
 
 # npm で入るもの（Biome, dprint 等）はここに書かず、プロジェクトの
-# devDependency として package.json で管理する。イメージ側に焼くと
-# バージョンがローカルと CI で乖離し、フォーマット差分の原因になる。
+# devDependency で管理する（README「収録判定」）。

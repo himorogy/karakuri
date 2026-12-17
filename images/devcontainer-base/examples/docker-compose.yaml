@@ -23,10 +23,9 @@ name: <your-project>-dev
 
 services:
   dev:
-    # runArgs の --name の置き換え。
-    #
-    # ホスト側ツールはこの名前を使わない (上記のとおりラベルで引く)。docker ps を
-    # 目で見るときに読みやすくするためだけに付けている。変えても壊れない。
+    # runArgs の --name の置き換え。ホスト側ツールはこの名前を使わない (上記の
+    # とおりラベルで引く)。docker ps を目で見るときのためだけに付けていて、
+    # 変えても壊れない。
     container_name: <your-project>-devcontainer
 
     build:
@@ -68,15 +67,15 @@ services:
     environment:
       NODE_OPTIONS: --max-old-space-size=2048
 
-      # egress-proxy への配線。大文字・小文字の両方が要る — curl と apt は小文字しか
-      # 読まない。サービス名はユーザー定義ネットワーク上でだけ Docker の埋め込み
-      # リゾルバが解決する。
+      # egress-proxy への配線 (images/shared/egress-guard/README.md「L7 sidecar を
+      # 用意する」)。大文字・小文字の両方が要る — curl と apt は小文字しか読まない。
+      # サービス名はユーザー定義ネットワーク上でだけ Docker の埋め込みリゾルバが
+      # 解決する。
       http_proxy: "http://egress-proxy:3128"
       https_proxy: "http://egress-proxy:3128"
       HTTP_PROXY: "http://egress-proxy:3128"
       HTTPS_PROXY: "http://egress-proxy:3128"
 
-      # loopback 宛の内部通信（エディタ拡張の hook 通知など）まで proxy へ回さない。
       no_proxy: "localhost,127.0.0.1"
       NO_PROXY: "localhost,127.0.0.1"
 
@@ -88,20 +87,15 @@ services:
       # 全部がこのパスの下に入る。既定値と同じに見えるが同じではない。
       CLAUDE_CONFIG_DIR: /home/node/.claude
 
-      # crit の既定はランダムポート。ホスト側 ~/.ssh/config の LocalForward を静的に
-      # 書けるよう固定する。同時に開く別プロジェクトと衝突したらここをずらす
-      # （base の PORT-FORWARDING.md「crit のポート」）。
+      # ホスト側 ~/.ssh/config の LocalForward を静的に書けるよう固定する。同時に
+      # 開く別プロジェクトと衝突したらここをずらす（base の PORT-FORWARDING.md
+      # 「crit のポート」）。
       CRIT_PORT: "4588"
 
       # crit を <your-project>.test のようなホスト名で開くなら、次の 2 つを足す。
-      # crit は Host ヘッダを検査し、localhost と loopback IP 以外を 403 で拒むため、
-      # 広告 URL でホスト名を 1 つ与える。広告 URL は bind を変えないので listen は
-      # 127.0.0.1 のまま。ポートは CRIT_PORT と揃える。
-      #
-      # CRIT_ALLOW_UNAUTHENTICATED_NETWORK は機能の有効化ではなく承認である。新しい
-      # crit は広告 URL の指定だけでネットワーク露出とみなして起動を拒否する。base に
-      # 焼くと listen が非 loopback のときの拒否まで消えるため、承認を必要とする判断
-      # と同じ場所に置く。**到達経路が loopback だけでない構成では有効化しないこと。**
+      # 理由と、承認を base に焼かない理由は base の PORT-FORWARDING.md「crit も同じ
+      # 検査を持つ」。ポートは CRIT_PORT と揃える。
+      # **到達経路が loopback だけでない構成では有効化しないこと。**
       #
       # CRIT_PUBLIC_URL: http://<your-project>.test:4588
       # CRIT_ALLOW_UNAUTHENTICATED_NETWORK: "1"
@@ -119,19 +113,13 @@ services:
     # かわりに、コンテナ起動後にホストで `karakuri-dock ... up` を実行して上の
     # tmpfs（/run/secrets）へ注入する。
 
-    # ports: は置かない。
-    #
-    # egress-guard が INPUT を DROP しており、許可されるのは lo と
-    # ESTABLISHED,RELATED と sshd ポートだけ。publish してもパケットはコンテナ
-    # まで届いた時点で落ちるため、ホストからは接続が pending のまま返らない。
+    # ports: は置かない（理由は base の PORT-FORWARDING.md「なぜ `docker-compose.yaml`
+    # に `ports:` を書かないのか」）。
     #
     # コンテナ内のサービスへはホスト側の SSH port forwarding で到達する。
     # ProxyCommand が docker exec 経由で sshd -i (inetd モード、listen ソケット
     # を持たない) を起動するため、転送先への接続はコンテナ内 loopback から出る。
-    # これが lo の ACCEPT に当たるので firewall に触れない。VS Code の自動転送も
-    # 同じ経路で、いずれの場合も compose の publish は使われない。
-    #
-    # 設定例は base の PORT-FORWARDING.md を参照。
+    # これが lo の ACCEPT に当たるので firewall に触れない。
 
     volumes:
       # workspaceMount の置き換え。このファイルからの相対なので、../.. は
@@ -162,18 +150,15 @@ services:
       - <your-project>-claude-config:/home/node/.claude
       - <your-project>-codex-config:/home/node/.codex
 
-      # egress-proxy の access log。ro — 書ける状態にすると、侵害された
-      # エージェントが自分の通信記録を消せる。egress-proxy 側は rw で
-      # 同じ named volume をマウントする。
+      # egress-proxy の access log。ro の理由は images/shared/egress-guard/README.md
+      # 「proxy のログを読む」。
       - <your-project>-proxy-log:/var/log/egress-proxy:ro
 
     # base イメージの CMD は node なので、そのままだと即終了する。
     command: sleep infinity
 
-  # L7 egress proxy sidecar（images/egress-proxy/ が実体、据え方は
-  # images/shared/egress-guard/README.md の実現層の節）。firewall.json が
-  # 実現層 l7（既定）を選んでいる限り必須 — init-project-firewall.sh は
-  # このサービス名を DNS で解決できることを前提に最終テーブルを組む。
+  # L7 egress proxy sidecar（images/egress-proxy/ が実体）。要る理由と据え方は
+  # images/shared/egress-guard/README.md「L7 sidecar を用意する」。
   egress-proxy:
     build:
       # firewall.json を COPY するため、dev と同じディレクトリを context にする。
@@ -217,8 +202,7 @@ volumes:
   <your-project>-claude-config:
   <your-project>-codex-config:
   <your-project>-proxy-log:
-    # host-tools/proxy-log-setup.sh が書き出し対象を見つけるための印。値を
-    # 自分のプロジェクト名に書き換えること——保管庫のディレクトリ名になる
+    # 値を自分のプロジェクト名に書き換えること——保管庫のディレクトリ名になる
     # (host-tools/README.md「egress-proxy のアクセスログを保管庫へ書き出す」)。
     # 既存のボリュームに後から付かない。付け直すとそれまでのログが消える。
     labels:
