@@ -76,8 +76,8 @@ allowlist の変更をエージェントに頼むときは
 - **devcontainer をホストで使う** — [`DEVCONTAINER.md`](./DEVCONTAINER.md) にホスト側のセットアップからコンテナ起動までの手順があります
 - **新しいプロジェクトに入れる** — [`images/devcontainer-base/examples/`](./images/devcontainer-base/examples)  
 の 4 ファイルを `.devcontainer/` にコピーし、`firewall.json` を書く
-- **既存の devcontainer を載せ替える** — [`docs/archive/devcontainer-base-migration.md`](./docs/archive/devcontainer-base-migration.md)。
-ベースイメージは pnpm 12 なので、pnpm 10 のプロジェクトは先に読むこと
+- **既存の devcontainer を載せ替える** — [`images/devcontainer-base/README.md`](./images/devcontainer-base/README.md) の「既存プロジェクトを載せ替える場合」を読むこと。
+ベースイメージが焼いている pnpm の版にプロジェクト側を揃える必要があります
 - **パッケージだけ使う** — 各パッケージの README に単体での導入手順があります。
 ベースイメージを使わなくても入れられます
 
