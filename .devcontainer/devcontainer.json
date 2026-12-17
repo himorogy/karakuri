@@ -1,9 +1,5 @@
-// karakuri 自身の devcontainer（Docker Compose 構成が既定）。
-// base イメージの参照規律は Dockerfile のコメントを参照（1 つ前の実証済み
-// リリースへの完全版 pin。他プロジェクトの浮動タグ :1 とは意図的に違う）。
-//
-// **dockerComposeFile を使うと runArgs は黙って無視される。** cap_add・マウント・
-// 環境変数は docker-compose.yaml 側に書く。
+// karakuri 自身の devcontainer。雛形 images/devcontainer-base/examples/devcontainer.json
+// との差分だけをコメントする。base イメージの参照規律は Dockerfile のコメントを参照。
 {
 	"name": "@himorogy/karakuri development container",
 	"dockerComposeFile": "docker-compose.yaml",
@@ -28,16 +24,13 @@
 			}
 		}
 	},
-	// Compose では "stopCompose" が既定。ウィンドウを閉じてもコンテナを止めない。
+	// 雛形と違い、ウィンドウを閉じてもコンテナを止めない（Compose の既定は "stopCompose"）。
 	"shutdownAction": "none",
 	"remoteUser": "node",
 	"workspaceFolder": "/workspaces/karakuri",
-	// 個人設定フック (/personal はホスト側 ~/.config/devc-personal の ro mount) も
-	// ここで実行する。フック本体はコンテナ内の主体には書けない。
-	// 根拠は images/devcontainer-base/examples/devcontainer.json のコメント。
+	// 個人設定フック。根拠は images/devcontainer-base/examples/devcontainer.json のコメント。
 	"postCreateCommand": "personal-setup",
-	// ファイアウォールを毎起動時に適用する。waitFor と組み合わせているため、適用に
-	// 失敗した状態でエディタが使えるようになる前に失敗が表面化する。
 	"postStartCommand": "sudo /usr/local/bin/init-project-firewall.sh",
+	// waitFor の意味は雛形のコメントを参照。
 	"waitFor": "postStartCommand"
 }

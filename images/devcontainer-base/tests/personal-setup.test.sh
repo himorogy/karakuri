@@ -2,8 +2,7 @@
 #
 # bin/personal-setup を docker なしで検証する。
 #
-# PERSONAL_SETUP_HOOK でフックのパスを差し替え、git-identity.test.sh と同様に
-# 実 /personal/setup.sh に触れずに固定する。
+# フックは PERSONAL_SETUP_HOOK で差し替え、実 /personal/setup.sh に触れない。
 #
 set -uo pipefail
 

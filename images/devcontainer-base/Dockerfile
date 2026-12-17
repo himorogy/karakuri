@@ -10,11 +10,10 @@ ARG CRIT_VERSION=v0.23.2
 
 # 下段の `FROM ghcr.io/himorogy/runtime-base:${RUNTIME_BASE_VERSION}` が使う。
 # **ここから動かさないこと。** FROM の中で参照する ARG は、最初の FROM より前
-# (グローバルスコープ) で宣言されていなければならない。ステージの中で宣言した
-# ものは、その次の FROM からは見えない。見えないまま空文字に展開されると
-# `ghcr.io/himorogy/runtime-base:` という壊れた参照になり、pull を試みる前に
-# 「invalid reference format」で落ちる。イメージが取得できないのとは別の失敗で、
-# エラーだけを読むと取り違えやすい。
+# (グローバルスコープ) で宣言する。ステージの中で宣言したものは次の FROM からは
+# 見えず、空文字に展開されて `ghcr.io/himorogy/runtime-base:` という壊れた参照に
+# なり、pull の前に「invalid reference format」で落ちる。イメージが取得できない
+# のとは別の失敗で、エラーだけを読むと取り違えやすい。
 ARG RUNTIME_BASE_VERSION=3
 
 FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS crit-builder
@@ -36,36 +35,17 @@ RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # =============================================================================
 # devcontainer base
 #
-# images/runtime-base を土台とし、そこに「能力」だけを積み増す。runtime-base
-# には node / pnpm / dotenvx / wrangler / git / gh、secret shim、
-# prod-entrypoint.sh、egress-guard 本体、git hook (core.hooksPath) が
-# 既に入っている。ここでの収録方針:
-#   入れる  … npm で入らないもの、または エージェントが直接使うもの
-#   入れない… 人間の対話体験にしか効かないもの   -> 個人フック (/personal/setup.sh)
-#             npm で入るもの (Biome, dprint 等) -> プロジェクトの devDependency
-#             プロジェクト固有のもの (psql 等)  -> プロジェクトの Dockerfile
-#             prod container でも使うもの       -> images/runtime-base 側
-#               (設計書 docs/prod-secret-isolation-design.md §4.5)
+# images/runtime-base を土台とし、そこに「能力」だけを積み増す。収録方針は
+# README「収録判定」。prod container でも使うものは images/runtime-base 側に置く
+# (設計書 docs/prod-secret-isolation-design.md §4.5)。
 # =============================================================================
-# RUNTIME_BASE_VERSION はファイル冒頭のグローバルスコープで宣言してある。
 FROM ghcr.io/himorogy/runtime-base:${RUNTIME_BASE_VERSION}
 
 ARG USERNAME=node
 
-# TZ / LANG / LC_ALL は images/runtime-base の ENV としてこの層にも
-# 引き継がれているため、ここで ARG TZ を再宣言する必要はない。
-
-# runtime-base は USER=node で終わっているため、apt-get や /etc 配下への
-# 書き込みなど root 権限が要る作業のために切り替える。
 USER root
 
 # --- OS パッケージ (devcontainer 固有) -----------------------------------------
-# vim-tiny は git commit / rebase -i がエディタ不在で失敗しないための最小保険。
-# 実際に使うエディタ (micro 等) は個人フックが入れて EDITOR を上書きする。
-#
-# git / gh / sudo / jq / iptables / ipset / iproute2 / bind9-dnsutils / aggregate は
-# prod container でも使うため images/runtime-base 側で既に入っている。ここで
-# 追加するのは対話体験・エージェント運用にしか効かないものだけ。
 RUN apt-get update && apt-get install -y --no-install-recommends \
       zsh \
       less \
@@ -82,15 +62,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # --- sshd (inetd モード専用) ----------------------------------------------------
-# ホストからの SSH port forwarding 用。listen する sshd デーモンは起動しない。
-# ホスト側 ~/.ssh/config の ProxyCommand が
-#   docker exec -i -u root <container> /usr/local/sbin/sshd-inetd
-# でこのラッパーを起動し、SSH セッションは docker exec のパイプ上を流れる。
-# コンテナに TCP の口は開かない。詳細は PORT-FORWARDING.md。
+# 仕組みは PORT-FORWARDING.md「仕組み」、鍵の扱いは同「ホスト鍵はコンテナごとに
+# 変わる」「公開鍵は karakuri-dock up で注入する」。
 #
-# openssh-server の postinst はビルド時にホスト鍵を生成してしまう。上の RUN で
-# 削除しているのは、鍵がイメージに焼かれて全コンテナ同一鍵になるのを防ぐため。
-# ラッパーが初回接続時にコンテナごとの鍵を生成する。
+# openssh-server の postinst はビルド時にホスト鍵を生成するので、上の RUN で消す
+# (残すと全コンテナ同一鍵になる)。
 #
 # mkdir -p /run/sshd は privilege separation ディレクトリ。/run を tmpfs にする
 # 構成 (examples/docker-compose.yaml) では起動のたびに消えるため、毎回作る。
@@ -126,15 +102,13 @@ RUN usermod -aG proxy ${USERNAME}
 COPY --from=crit-builder /out/crit /usr/local/bin/crit
 
 # CRIT_HOST は設定しない (crit の既定 127.0.0.1 に委ねる)。crit は認証を持たず、
-# リポジトリのファイルを読め、設定された agent_cmd を起動しうるため、意図的に
-# loopback のみへ bind する設計になっている。到達経路は VS Code の自動転送も
-# SSH port forwarding もコンテナ内 loopback から接続するため、これで足りる。
-# compose の ports: publish は egress-guard の INPUT DROP でそもそも届かない
-# (PORT-FORWARDING.md)。旧来の 0.0.0.0 上書きは publish 前提の名残であり廃止した。
+# リポジトリのファイルを読め、設定された agent_cmd を起動しうるため、loopback
+# のみへ bind する。VS Code の自動転送も SSH port forwarding もコンテナ内
+# loopback から接続するので、到達にはこれで足りる。
 #
 # CRIT_PORT と CRIT_PUBLIC_URL はここに置かない。どちらも利用側が変える値なので
-# 置き場は compose の environment: であり、雛形が値を持つ (PORT-FORWARDING.md
-# 「crit のポート」、docs/conventions.md「環境変数の置き場」)。
+# 置き場は compose の environment: (PORT-FORWARDING.md「crit のポート」、
+# docs/conventions.md「環境変数の置き場」)。
 #
 # 更新チェックは起動の決定性と egress の予測可能性のために無効化する。利用側が
 # 変える前提が無いのでここに置く。
@@ -145,12 +119,10 @@ ENV CRIT_NO_UPDATE_CHECK=1 \
     GIT_ASKPASS=/usr/local/bin/git-askpass
 
 # GIT_CONFIG_COUNT / GIT_CONFIG_KEY_0 / GIT_CONFIG_VALUE_0 / GIT_CONFIG_KEY_1 /
-# GIT_CONFIG_VALUE_1 は runtime-base が焼く。スロット 0 で github.com の
-# credential helper を一旦すべて捨て、スロット 1 で自前の helper
-# (/usr/local/bin/git-credential-gh-token) を積み直すためのもので、VS Code の
-# Dev Containers 拡張が global gitconfig へ helper を書き込み、さらに統合
-# ターミナルの environ へ GIT_ASKPASS を注入して上書きしてくる以上、dev で最も
-# 効かせたい 5 つである。
+# GIT_CONFIG_VALUE_1 は runtime-base が焼く。VS Code の Dev Containers 拡張が
+# global gitconfig へ credential helper を書き込み、さらに統合ターミナルの
+# environ へ GIT_ASKPASS を注入して上書きしてくる以上、dev で最も効かせたい
+# 5 つである (狙いは runtime-base の README「git の認証（github.com）」)。
 #
 # 値の原本は runtime-base 側なので、名前が変わればこの層は黙って穴が開く。それを
 # 避けるため、ビルド時に存在を確かめて落とす (VALUE_0 は空が正常値なので対象に
@@ -162,41 +134,29 @@ RUN [ -n "${GIT_CONFIG_COUNT}" ] && [ -n "${GIT_CONFIG_KEY_0}" ] \
 RUN crit --version
 
 # --- virtiofs 上の作業ツリー向けの git 設定 (system) ----------------------------
-# /workspaces は Docker Desktop の virtiofs で、書き込みの多い操作の直後の約 1 秒
-# (属性キャッシュの期間) だけ所有者が uid 0 に見える。git はこれを拾って
-# "dubious ownership" で止まり、index の stat (uid を含む) との食い違いを「変更あり」
-# と見て rebase を止める。
+# 理由と、守りが下がらない根拠は README「既知のトレードオフ」。
 # safe.directory は protected configuration (system / global / コマンドライン) からしか
 # 読まれないので、root 所有の /etc/gitconfig に置く。末尾の /* は git 2.46 以降の
 # 前方一致で、/workspaces 自体には一致しない。
-# 守りは下がらない: dev で node 以外の uid の利用者が置けるのは root だけで、root は
-# node の設定も書き換えられる。node 自身が置いたものは所有者が node で検査を素通りする。
-# checkStat=minimal は uid / gid / inode と時刻の秒未満を比べなくなるだけで、mtime・
-# ctime の秒とサイズは比べ続ける。
 RUN git config --system --add safe.directory '/workspaces/*' \
     && git config --system core.checkStat minimal
 
 # --- git identity ---------------------------------------------------------------
-# commit 者情報 (user.name / user.email) を GH_TOKEN のアカウントから導出する。
-# /run/secrets/GH_TOKEN への注入は postCreateCommand より後 (dev-inject が
-# 起動済みのコンテナへ docker exec する経路) にしか起きないため、下の
-# bash.bashrc / zshrc への追記 (対話シェルの起動時、karakuri-context より後)
-# から呼ぶ。狙いと導出の中身は bin/git-identity-setup 自身のコメントと
-# README を参照。
+# 呼び出しは下の bash.bashrc / zshrc への追記 (karakuri-context より後) から行う。
+# 呼ぶ理由は README「git identity」、導出の中身は bin/git-identity-setup 冒頭の
+# コメントを参照。
 COPY bin/git-identity-setup /usr/local/bin/git-identity-setup
 RUN chown root:root /usr/local/bin/git-identity-setup \
     && chmod 0755 /usr/local/bin/git-identity-setup
 
 # --- personal hook ---------------------------------------------------------------
-# postCreateCommand から node として呼ぶ (examples/devcontainer.json)。狙いと
-# 振る舞いは bin/personal-setup 自身のコメントと README を参照。
+# 狙いは bin/personal-setup 自身のコメントと README を参照。
 COPY bin/personal-setup /usr/local/bin/personal-setup
 RUN chown root:root /usr/local/bin/personal-setup \
     && chmod 0755 /usr/local/bin/personal-setup
 
 # --- シェル履歴の永続化 --------------------------------------------------------
-# git-identity-setup --once もここで /etc/bash.bashrc へ足す。runtime-base が
-# 焼いた karakuri-context の source 行 (この行より前の層) より後になる。
+# git-identity-setup --once もここで足す (理由は「--- git identity ---」節)。
 RUN mkdir -p /commandhistory \
     && touch /commandhistory/.bash_history \
     && chown -R ${USERNAME}:${USERNAME} /commandhistory \
@@ -208,7 +168,6 @@ RUN mkdir -p /commandhistory \
 
 # --- zsh 最小設定 --------------------------------------------------------------
 # /etc/zsh/zshrc は interactive shell でのみ読まれる。
-# プロンプト装飾 (starship) と fzf keybinding は個人フックが ~/.zshrc に置く。
 #
 # karakuri-context (images/runtime-base 由来) は /etc/bash.bashrc からは既に
 # source されているが、zsh は devcontainer-base 側にしかない (prod

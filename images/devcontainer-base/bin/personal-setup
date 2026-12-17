@@ -1,16 +1,10 @@
 #!/bin/sh
 # /usr/local/bin/personal-setup
 #
-# postCreateCommand から呼ばれる。個人設定フック (既定 /personal/setup.sh) を
-# 実行する。dev は internal ネットワークだけに載る構成のため、この時点で
-# フックは外部へ出られない。取得はホスト側で済ませて /personal に置き、
-# フックはそこから配置・設定するだけにする。
+# postCreateCommand から呼ばれる。フックが取得を伴えない理由と置き方は
+# README「収録判定」。
 #
-# 実行主体は変えない。postCreateCommand は remoteUser (node) で走り、この
-# スクリプトも sudo を挟まずそのユーザーのまま実行する。
-#
-# PERSONAL_SETUP_HOOK はテストがフックのパスを差し替えるための口
-# (git-identity-setup の GIT_IDENTITY_SETUP_FETCH_CMD と同型)。
+# PERSONAL_SETUP_HOOK はテストがフックのパスを差し替えるための口。
 set -eu
 
 HOOK="${PERSONAL_SETUP_HOOK:-/personal/setup.sh}"

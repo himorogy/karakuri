@@ -12,7 +12,6 @@ targets:
   - images/devcontainer-base/examples/Dockerfile
   - images/devcontainer-base/examples/devcontainer.json
   - images/devcontainer-base/examples/docker-compose.yaml
-  - .devcontainer/Dockerfile
   - .devcontainer/devcontainer.json
   - .devcontainer/docker-compose.yaml
 bundle:
