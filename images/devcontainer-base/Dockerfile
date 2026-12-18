@@ -125,10 +125,9 @@ ENV CRIT_NO_UPDATE_CHECK=1 \
 # 5 つである (狙いは runtime-base の README「git の認証（github.com）」)。
 #
 # 値の原本は runtime-base 側なので、名前が変わればこの層は黙って穴が開く。それを
-# 避けるため、ビルド時に存在を確かめて落とす (VALUE_0 は空が正常値なので対象に
-# できない。KEY_0 が在れば VALUE_0 も在るという前提を取る。VALUE_1 は自前 helper の
-# 絶対パスで非空が正常値のため、KEY_1 と併せて確認対象にする)。
-RUN [ -n "${GIT_CONFIG_COUNT}" ] && [ -n "${GIT_CONFIG_KEY_0}" ] \
+# 避けるため、ビルド時に存在を確かめて落とす。
+RUN [ -n "${GIT_CONFIG_COUNT}" ] \
+    && [ -n "${GIT_CONFIG_KEY_0}" ] && [ -n "${GIT_CONFIG_VALUE_0+x}" ] \
     && [ -n "${GIT_CONFIG_KEY_1}" ] && [ -n "${GIT_CONFIG_VALUE_1}" ]
 
 RUN crit --version
