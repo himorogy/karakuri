@@ -143,5 +143,4 @@ pnpm test      # 各パッケージのテスト
 > **node-gyp がそもそも実行されていなかった**というだけでした。経緯は `b1930bd` の
 > コミットメッセージにあります。
 
-**推測で書かず、`audit` で測ってから足す。** 手順は
-[`docs/archive/egress-guard-measuring-egress.md`](./docs/archive/egress-guard-measuring-egress.md)。
+**推測で書かず、`audit` で測ってから足す。** 手順は egress-guard の README の[特定の通信だけが通らない](./images/shared/egress-guard/README.md#特定の通信だけが通らない)。
