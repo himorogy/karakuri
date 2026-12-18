@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
 #
-# egress-guard L7 — 実機の判定を常設化したスクリプト。
+# 実機での確認の対象と範囲: README「L7 の実機での確認」。
 #
-# 対象は本実装（このリポジトリの .devcontainer/docker-compose.yaml）。proxy
-# 環境変数を無視した直接接続の遮断と、ACL 変更にイメージの再ビルドが要ることを含む。
-#
-# 判定できない・対象を超える項目は SKIP として明示し、黙って飛ばさない
-# (docs/verification-record.md 5節: 消えた SKIP はあったことにされたカバレッジ
-# になる)。
+# 判定できない項目は SKIP として明示し、黙って飛ばさない。消えた SKIP は、
+# あったことにされたカバレッジになる。
 #
 # **ホスト側でのみ実行できる。** devcontainer の中には docker が無い。
-# pnpm test からは呼ばない（同じ理由。ルート package.json の verify:l7 から
-# 直接叩く）。
+# pnpm test からは呼ばない（ルート package.json の verify:l7 から直接叩く）。
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -79,8 +74,7 @@ dc() {
 #
 # 2 を 1 と混ぜてはいけない。「接続が失敗すること」を成功条件にしている項目
 # では、道具が無くて失敗したのか proxy が拒否したのかを区別しないと ok が
-# 偽陽性になる (curl が入っていない状態で、拒否を確かめる複数項目が揃って
-# ok になった実例がある)。
+# 偽陽性になる。
 dev_curl() {
 	local out rc
 	out="$(dc exec -T dev curl "$@" 2>&1)"
@@ -146,10 +140,9 @@ apply_firewall() {
 }
 
 # dev は internal ネットワークだけに乗る。埋め込みリゾルバが外部名を転送しなく
-# なることが、DNS による持ち出し経路を塞ぐという束の主張そのもの
-# (docs/conventions.md「発見しにくい事実」)。dig は NXDOMAIN / SERVFAIL の
-# いずれでも exit 0 を返すため (init-project-firewall.sh の dns_answers と同じ
-# 理由)、答えに実際の IPv4 アドレスが含まれるかで見る。
+# なることが、DNS による持ち出し経路を塞ぐという束の主張そのもの。答えに実際の
+# IPv4 アドレスが含まれるかで見るのは、dig が NXDOMAIN / SERVFAIL でも exit 0 を
+# 返すため (init-project-firewall.sh の dns_answers と同じ理由)。
 check_dns_no_external_resolution() {
 	echo "== dev の埋め込みリゾルバが外部名 (nodejs.org) を解決しないか =="
 	local out
@@ -170,18 +163,16 @@ check_dns_no_external_resolution() {
 # 読む (README.md「proxy のログを読む」)。dev から読めることは、イメージが
 # node を proxy グループに入れていることの効果そのものでもある。
 proxy_log_has() { # <status> <host> — 例: "TCP_TUNNEL/200" "github.com"
-	# ホスト名だけの一致は「proxy まで届いた」の証拠にしかならず、
-	# 許可/拒否のどちらの証拠にもならない (0021a の否定対照で、接続が
-	# 失敗した FAIL とログ検査の ok が両立した実例がある)。
+	# ホスト名だけの一致は「proxy まで届いた」の証拠にしかならず、許可/拒否の
+	# どちらの証拠にもならない。
 	dc exec -T dev sh -c "cat /var/log/egress-proxy/access.log 2>/dev/null" | grep -q -- "$1 .*CONNECT $2:"
 }
 
-# squid.conf の logformat karakuri (0049) は組み込み squid 形式 (10列) に対して
+# logformat は squid.conf の karakuri。組み込み squid 形式 (10列) に対して
 # 11列になる (%un が `-` のとき)。列数だけでは `%ts.%03tu` が `%ts` に戻って
-# ミリ秒が落ちる、`%>st` が別の項目に替わるといった退行を拾えない (I-a が関わる)。
-# そのため列数に加えて、先頭のミリ秒時刻・接続時間・上り下りのバイト数の4項目が
-# 数値であることも見る。各項目の値の正しさ (実際の転送量・接続時間と一致するか)
-# は見ない (チケット「やらないこと」の検査の深さ)。
+# ミリ秒が落ちる、`%>st` が別の項目に替わるといった退行を拾えないので、先頭の
+# ミリ秒時刻・接続時間・上り下りのバイト数の4項目が数値であることも見る。
+# 各項目の値の正しさ (実際の転送量・接続時間と一致するか) は見ない。
 proxy_log_line_shape_ok() { # <status> <host> <expected NF>
 	local line nf
 	line="$(dc exec -T dev sh -c "cat /var/log/egress-proxy/access.log 2>/dev/null" | grep -- "$1 .*CONNECT $2:" | tail -n1)"
@@ -317,13 +308,12 @@ check_proxy_stop_breaks_egress() {
 check_acl_absent_in_dev() {
 	# squid.conf 自体は探さない。squid.conf と allowed-domains.txt はどちらも
 	# images/egress-proxy/ 発のファイルで、runtime-base が images/shared/egress-guard
-	# から焼くのは scripts/init-project-firewall.sh だけ (images/runtime-base/
-	# Dockerfile 参照。templates/ は焼かない) のため、dev には元から現れない。
-	# ここで確認したいのは、
-	# firewall.json から egress-proxy-bake (images/egress-proxy/bin/
-	# egress-proxy-bake) が焼く allowed-domains.txt —— egress-proxy のイメージ
-	# ビルド時にしか作られない生成物 —— が、別コンテナである dev から見えない
-	# こと。
+	# から焼くのは scripts/init-project-firewall.sh と docs/agent-brief.md だけ
+	# (images/runtime-base/Dockerfile 参照。templates/ は焼かない) のため、dev には
+	# 元から現れない。ここで確認したいのは、firewall.json から egress-proxy-bake
+	# (images/egress-proxy/bin/egress-proxy-bake) が焼く allowed-domains.txt ——
+	# egress-proxy のイメージビルド時にしか作られない生成物 —— が、別コンテナである
+	# dev から見えないこと。
 	echo "== dev (エージェントのコンテナ) のファイルシステムに ACL (allowed-domains.txt) が無いか =="
 	if dc exec -T dev sh -c \
 		"find / -xdev -iname 'allowed-domains.txt' 2>/dev/null | grep -q ."; then
@@ -517,12 +507,13 @@ wait_for_proxy_v6() {
 }
 
 check_ptr_spoof() {
-	# design.md §2.23 必須要件2 (名前ベースACLにIPリテラルを持ち込ませない)。
+	# 名前で判定する ACL に IP リテラルを持ち込ませない (PTR の偽装で許可した名前を
+	# 作れるため)。
 	# egress-proxy と同じビルド済みイメージ ($PROJECT-egress-proxy) から、DNS の
 	# 向き先だけ ptr-spoof-harness にした egress-proxy-v6 を、この検証のためだけの
 	# overlay で追加する (private レンジだと `deny to_private` が dstdomain の
 	# 判定より先に効いてしまい偽陽性になるため TEST-NET-3 を使う)。
-	echo "== dstdomain -n が PTR 偽装を防いでいるか (design.md §2.23 必須要件 2) =="
+	echo "== dstdomain -n が PTR 偽装を防いでいるか =="
 
 	if [ ! -f "$PTR_HARNESS_SCRIPT" ]; then
 		skip "PTR偽装" "ptr-spoof-harness.py が見つからない"
