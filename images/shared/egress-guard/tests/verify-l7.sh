@@ -62,6 +62,27 @@ skip() { # <label> <reason>
 	printf '  SKIP %s (%s)\n' "$1" "$2"
 }
 
+# 検査関数の後始末。関数の中で `defer <コマンド> <引数>...` と登録し、
+# main が `run_check <関数>` で呼ぶと、関数がどの return で抜けても一度だけ走る。
+# bash の RETURN trap は関数を抜けても解除されず、後続の関数 return (最後は
+# main の return) で再発火して、消えた変数に set -u が掛かるため使わない。
+DEFERRED=()
+defer() {
+	local cmd
+	printf -v cmd '%q ' "$@"
+	DEFERRED+=("$cmd")
+}
+
+run_check() {
+	"$@"
+	local rc=$? cmd
+	for cmd in "${DEFERRED[@]:-}"; do
+		[ -n "$cmd" ] && eval "$cmd" >/dev/null 2>&1
+	done
+	DEFERRED=()
+	return "$rc"
+}
+
 dc() {
 	docker compose -f "$COMPOSE_FILE" -f "$ISOLATION_OVERLAY" -p "$PROJECT" "$@"
 }
@@ -357,10 +378,7 @@ check_acl_needs_rebuild() {
 	local marker="rebuild-marker-test.invalid"
 	local tmp_ctx
 	tmp_ctx="$(mktemp -d)"
-	# bash の RETURN trap は関数を抜けても解除されず、後続の関数 return
-	# (最後は main の return) で再発火して $tmp_ctx が消えた後に set -u に
-	# 掛かる。自分の return で確実に一度だけ発火させ、そのまま解除する。
-	trap 'rm -rf "$tmp_ctx"; trap - RETURN' RETURN
+	defer rm -rf "$tmp_ctx"
 
 	if ! command -v jq >/dev/null 2>&1; then
 		skip "ACL再ビルド" "jq が無く、変更後の firewall.json を組み立てられない"
@@ -523,9 +541,7 @@ check_ptr_spoof() {
 	local harness_ip="203.0.113.53"
 	local overlay
 	overlay="$(mktemp)"
-	# 自分の return で一度だけ発火させて解除する。理由は check_acl_needs_rebuild
-	# の同じ形の trap を参照。
-	trap 'rm -f "$overlay"; trap - RETURN' RETURN
+	defer rm -f "$overlay"
 	cat >"$overlay" <<EOF
 services:
   egress-proxy-v6:
@@ -627,9 +643,9 @@ check_port_pairs() {
 	local image="egress-guard-verify-l7-port"
 	local tmp_ctx
 	tmp_ctx="$(mktemp -d)"
-	# 自分の return で一度だけ発火させて解除する。理由は check_acl_needs_rebuild
-	# の同じ形の trap を参照。
-	trap 'docker rm -f "$name" >/dev/null 2>&1; docker rmi "$image" "$base_image" >/dev/null 2>&1; rm -rf "$tmp_ctx"; trap - RETURN' RETURN
+	defer docker rm -f "$name"
+	defer docker rmi "$image" "$base_image"
+	defer rm -rf "$tmp_ctx"
 
 	if ! docker build -q -t "$base_image" \
 		--build-context "egress-guard=$REPO_ROOT/images/shared/egress-guard" \
@@ -777,13 +793,13 @@ main() {
 	check_apt_second_pass
 	check_leading_dot_domains
 	check_denied_domain
-	check_ptr_spoof
-	check_port_pairs
+	run_check check_ptr_spoof
+	run_check check_port_pairs
 	check_manager_denied
 	check_direct_bypass_blocked
 	check_proxy_stop_breaks_egress
 	check_acl_absent_in_dev
-	check_acl_needs_rebuild
+	run_check check_acl_needs_rebuild
 	check_config_fail_closed
 
 	# -v を付ける。karakuri-verify-l7-proxy-log は volume 名を分離済みなので
