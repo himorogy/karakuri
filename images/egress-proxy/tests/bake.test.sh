@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 #
-# images/egress-proxy/bin/egress-proxy-bake を docker なしで検証する。
-#
-# egress-proxy-bake は PATH 上の init-project-firewall.sh を呼ぶだけなので、
-# PATH の先頭に images/shared/egress-guard/scripts/ を置いて本物を使う。出力先
-# 2ファイルはテストごとに一意な tmpdir へ EGRESS_PROXY_SQUID_DIR で向ける。
+# egress-proxy-bake は PATH 上の init-project-firewall.sh を呼ぶので、
+# PATH の先頭に本物を置く。
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,15 +26,13 @@ ng() {
     printf '  FAIL %s\n' "$1" >&2
 }
 
-# make_squid_dir -> tmpdir に squid.conf のコピーだけを置いた作業ディレクトリを作る。
-# allowed-domains.txt は egress-proxy-bake 自身が作る (Dockerfile では
-# touch 済みだが、ここでは無い状態から書けることも兼ねて確かめる)。
+# squid.conf のコピーだけを置く。allowed-domains.txt と port-acl.conf は
+# Dockerfile では touch 済みだが、ここでは無い状態から書けることも兼ねて確かめる。
 make_squid_dir() {
     local dir="$1"
     cp "$SQUID_CONF_SRC" "$dir/squid.conf"
 }
 
-# --- (a) enforce: ACL が --print-proxy-acl の出力と一致し、squid.conf は deny のまま ---
 t="$(mktemp -d)"
 make_squid_dir "$t"
 out="$(EGRESS_PROXY_SQUID_DIR="$t" "$BAKE" "$REPO_ROOT/images/shared/egress-guard/templates/firewall.json" 2>&1)"
@@ -58,7 +53,6 @@ else
 fi
 rm -rf "$t"
 
-# --- (b) audit: allowlist 外の宛先を通す設定になる (deny !allowed -> allow !allowed) ---
 t="$(mktemp -d)"
 make_squid_dir "$t"
 out="$(EGRESS_PROXY_SQUID_DIR="$t" "$BAKE" "$REPO_ROOT/images/shared/egress-guard/templates/firewall.audit.json" 2>&1)"
@@ -71,7 +65,6 @@ else
 fi
 rm -rf "$t"
 
-# --- (c) 壊れた JSON -> 非ゼロ、ACL ファイルが作られない ---
 t="$(mktemp -d)"
 make_squid_dir "$t"
 printf '{ not valid json' >"$t/firewall.json"
@@ -84,7 +77,6 @@ else
 fi
 rm -rf "$t"
 
-# --- (d) 引数無し -> 非ゼロ ---
 t="$(mktemp -d)"
 make_squid_dir "$t"
 out="$(EGRESS_PROXY_SQUID_DIR="$t" "$BAKE" 2>&1)"
@@ -96,7 +88,6 @@ else
 fi
 rm -rf "$t"
 
-# --- 否定対照: 存在しないファイルを渡しても非ゼロ (usage で弾く経路も通る) ---
 t="$(mktemp -d)"
 make_squid_dir "$t"
 out="$(EGRESS_PROXY_SQUID_DIR="$t" "$BAKE" "$t/does-not-exist.json" 2>&1)"
@@ -108,7 +99,6 @@ else
 fi
 rm -rf "$t"
 
-# --- (e) 組ごとの許可: port-acl.conf が --print-proxy-port-acl の出力に対応する ---
 t="$(mktemp -d)"
 make_squid_dir "$t"
 printf '%s' '{"version":2,"allowDomains":["db.example.com:5432",".example.com:8080","203.0.113.5:22","203.0.113.5","plain.example.org"]}' >"$t/firewall.json"
@@ -135,7 +125,6 @@ else
 fi
 rm -rf "$t"
 
-# --- (f) 組が無い設定では port-acl.conf は空で、前回の中身も残らない ---
 t="$(mktemp -d)"
 make_squid_dir "$t"
 printf 'http_access allow all\n' >"$t/port-acl.conf"
@@ -148,7 +137,8 @@ else
 fi
 rm -rf "$t"
 
-# --- (g) squid.conf の include の位置: deny to_private6 の後、deny !allowed の前 ---
+# squid は上から最初に一致した規則で決めるので、include の位置が変わると
+# private 宛の拒否が組の許可に先を越されるか、組の許可が deny !allowed に潰される。
 l_priv6="$(grep -n '^http_access deny to_private6$' "$SQUID_CONF_SRC" | cut -d: -f1)"
 l_inc="$(grep -n '^include /etc/squid/port-acl.conf$' "$SQUID_CONF_SRC" | cut -d: -f1)"
 l_allowed="$(grep -n '^http_access deny !allowed$' "$SQUID_CONF_SRC" | cut -d: -f1)"
@@ -159,7 +149,7 @@ else
     ng "include は deny to_private6 の後・deny !allowed の前にある ($l_priv6 $l_inc $l_allowed)"
 fi
 
-# --- (h) audit でも組の許可は書かれ、置き換えの対象行は動かない ---
+# audit でも組の許可が書かれ、include 行が残ること。
 t="$(mktemp -d)"
 make_squid_dir "$t"
 printf '%s' '{"version":2,"mode":"audit","allowDomains":["db.example.com:5432"]}' >"$t/firewall.json"
@@ -173,8 +163,6 @@ else
     ng "audit でも port-acl.conf は書かれ、include は残る (rc=$rc out=$out)"
 fi
 rm -rf "$t"
-
-# --- result ------------------------------------------------------------------
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

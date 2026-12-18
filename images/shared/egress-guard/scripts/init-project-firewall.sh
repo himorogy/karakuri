@@ -1,28 +1,12 @@
 #!/usr/bin/env bash
 #
-# init-project-firewall.sh - allowlist based egress firewall for devcontainers
+# Design and usage: the egress-guard README (動作の概要, セットアップ, 再適用).
 #
-# Spec: images/shared/egress-guard/docs/spec.md
+# Easy to get wrong when editing this file:
 #
-# Design notes that are easy to get wrong when editing this file:
-#
-#   * This script runs as root through a fixed-path sudoers entry with no
-#     arguments allowed. It must therefore locate its own configuration and
-#     must treat that configuration as attacker controlled data (see validate_*).
-#   * The adversary in this threat model is the agent running in the container,
-#     so a policy file the agent can write is not a policy. The apply path reads
-#     only the root owned /etc/egress-guard/firewall.json; the copy in the repo
-#     is source that takes effect on the next image build. See PROD_CONFIG.
-#   * The base profile is embedded here on purpose. A bundled JSON inside
+#   * The base profile is embedded here on purpose: a bundled JSON inside
 #     node_modules would be writable by the unprivileged user and would become a
 #     privilege escalation path.
-#   * Order matters. The container is closed BEFORE this script uses the
-#     network: IPv6 goes to its final all-DROP state and IPv4 gets a bootstrap
-#     table that permits only loopback, the assigned resolvers and the sessions
-#     already open. The allowlist is then built with nothing but DNS, the real
-#     IPv4 table replaces the bootstrap one, and only afterwards is the GitHub
-#     meta API fetched. No step of the rebuild needs an open network, so an
-#     abrupt kill at any point can only leave a closed policy behind.
 #   * Each filter table is installed with iptables-restore in a single
 #     transaction that carries the chain policies with it, so the chains are
 #     never empty while the policy is ACCEPT. IPv4 and IPv6 cannot share one
@@ -30,19 +14,6 @@
 #   * The nat table is deliberately left alone. The Docker DNS DNAT rules live
 #     there, and the unprivileged user cannot write to it, so flushing and
 #     replaying those rules would add a fragile step with nothing to gain.
-#   * Failure at any point in the apply phase leaves the container in "panic"
-#     state (egress DROP) and exits non-zero. There is no code path that ends
-#     with an open network.
-#   * Wildcard domains (*.example.com) are rejected by the validator. DNS cannot
-#     enumerate the subdomains of a zone, so a wildcard cannot be expanded into
-#     addresses; accepting one would install a policy that silently blocks every
-#     subdomain the author believed it allowed. Wildcards belong to the L7 proxy
-#     described in the spec.
-#   * DNS pinning stays enforced in audit mode. Legitimate traffic goes to the
-#     assigned resolver anyway, and relaxing it would defeat the whole policy.
-#   * The resolver is read from resolv.conf rather than hardcoded. The Docker
-#     embedded resolver at 127.0.0.11 only exists on user defined networks; a
-#     container on the default bridge is handed the host's resolver instead.
 #
 set -euo pipefail
 IFS=$'\n\t'
@@ -51,20 +22,15 @@ readonly SCRIPT_NAME="init-project-firewall.sh"
 readonly SET_V4="egress-allow-v4"
 readonly SET_V4_STAGING="egress-allow-v4-stg"
 
-# Destinations that were not on the allowlist are recorded here, so that "what
-# should I allow?" can be answered from inside the container.
-#
-# The `-j LOG` rules write to the kernel ring buffer, which a container cannot
-# read (no CAP_SYSLOG) and which the kernel suppresses for non-initial network
-# namespaces anyway (net.netfilter.nf_log_all_netns defaults to 0). This set
-# does not depend on either. See docs/known-issues.md.
+# `-j LOG` cannot serve as the record: the container has no CAP_SYSLOG to read
+# the kernel ring buffer, and the kernel suppresses it for non-initial network
+# namespaces anyway (net.netfilter.nf_log_all_netns defaults to 0). See README
+# "audit".
 readonly SET_V4_AUDIT="egress-audit-v4"
 readonly AUDIT_TIMEOUT=604800 # 7 days; entries age out on their own
 readonly DOCKER_EMBEDDED_RESOLVER="127.0.0.11"
 readonly DEFAULT_RESOLV_CONF="/etc/resolv.conf"
 
-# Probes for the "external DNS is blocked" self check. The first one that is not
-# also a configured resolver is used.
 readonly -a DNS_PROBES=("8.8.8.8" "1.1.1.1" "9.9.9.9")
 
 # Probes for the "unlisted host is blocked" self check. The first one that is
@@ -76,41 +42,15 @@ readonly LOG_LIMIT="5/min"
 readonly LOG_BURST="10"
 readonly MAX_CONFIG_BYTES=65536
 
-# The one file the apply path reads. Root owned, outside the workspace, and not
-# derived from the environment (env vars are not trustworthy under sudo).
-#
-# The adversary here is the agent inside the container, and sudoers lets it
-# re-apply the policy at any time. If the file that re-apply reads were writable
-# by the agent, an injected agent could disable the firewall in two steps:
-# write {"allowDomains":["attacker.example"]} or {"mode":"audit"} - both
-# syntactically valid, so every validator passes them - and run sudo. Root is
-# never obtained, and the policy is gone anyway.
-#
-# Keeping the effective configuration root owned splits the two operations: the
-# agent may re-resolve the policy as often as it likes (which is what makes the
-# CDN address churn survivable), but changing the policy means editing the repo
-# and rebuilding the image, which a human does.
+# The one file the apply path reads: root owned, and not derived from the
+# environment (env vars are not trustworthy under sudo). Why it is the only file
+# and is never searched for: README "セットアップ", "再適用".
 readonly PROD_CONFIG="/etc/egress-guard/firewall.json"
-
-# There is no search of any kind. The image build places the configuration at
-# the path above; a script that went looking for one would have to assume a
-# workspace layout (/workspace, /workspaces/<name>, ...) that varies per setup,
-# and every location it agreed to look in would be another candidate for the
-# agent to plant a policy in. To check a file that is not installed yet, name it
-# with --config.
 
 # --- base profile (package owned, common to every project) -------------------
 #
-# The base profile is a set of named bundles that `profile` selects from, and
-# nothing is selected unless the configuration says so. An allowlist that
-# contains entries nobody can justify is one nobody reviews, and a default that
-# opens destinations the project never asked for is exactly how such entries get
-# there. Omitting `profile` therefore means no base profile at all.
-#
 # PROFILE_BUNDLE_NAMES is the canonical order. It decides which domain the
-# liveness check anchors on (see anchor_domain), so it is part of the observable
-# behaviour and not merely cosmetic. Keep the members in the order a project is
-# most likely to depend on them.
+# liveness check anchors on (see anchor_domain).
 readonly -a PROFILE_BUNDLE_NAMES=(
 	"anthropic"
 	"anthropic-updates"
@@ -126,8 +66,6 @@ readonly -a PROFILE_BUNDLE_NAMES=(
 # Established by scanning the strings of the claude binary (v2.1.274):
 # platform.claude.com appears 31 times, and the /oauth/authorize,
 # /oauth/code/callback and /v1/oauth/token endpoints are all under it.
-# console.anthropic.com - the name this bundle's comment used to record as
-# appearing zero times - is platform.claude.com's former name.
 #
 # Confirmed against the proxy access log: token refresh CONNECTs to
 # platform.claude.com:443 on roughly an 8 hour cycle (2026-09-15 17:42,
@@ -155,12 +93,6 @@ readonly -a BUNDLE_ANTHROPIC=(
 # and reading back the blocked destinations: 35.190.46.17 turned up in the audit
 # set, and the SANs on the certificate it presents are these two names.
 #
-# Deliberately not part of the anthropic bundle. Updating is not needed to talk
-# to the service - blocking it produces a message and the tool carries on
-# working, which was measured rather than assumed - so a project that wants its
-# version pinned should be able to drop one word instead of writing an exception
-# to a bundle it otherwise wants whole.
-#
 # The .com name does not appear in the binary either, and is kept anyway: it
 # resolves to the same address as the .ai one, so it costs the allowlist
 # nothing, and it is what the policy will need if the name ever moves.
@@ -174,15 +106,10 @@ readonly -a BUNDLE_ANTHROPIC_UPDATES=(
 # of a command. `codex login` produced 172.64.146.15, `codex exec` produced
 # 172.64.155.209, and those are the A records of these two names.
 #
-# api.openai.com is NOT here. The API key path was not exercised, and a domain
-# goes into a package owned bundle when it has been shown to be needed, not when
-# it seems likely; a project on that path can list it in allowDomains.
-#
 # 172.64.144.52 turned up in the same window and is deliberately left out. It
 # matches the A record of web-sandbox.oaiusercontent.com, but Cloudflare anycast
 # addresses front many zones at once, so an address match is not evidence that
-# the connection went to that host. A destination whose purpose cannot be stated
-# does not go in a bundle.
+# the connection went to that host.
 readonly -a BUNDLE_OPENAI=(
 	"auth.openai.com"
 	"chatgpt.com"
@@ -198,9 +125,6 @@ readonly -a BUNDLE_VSCODE=(
 	"update.code.visualstudio.com"
 )
 
-# Resolved on every run so that GitHub works even when the meta API cannot be
-# reached; the meta ranges are added on top afterwards, and only when this
-# bundle is selected.
 readonly -a BUNDLE_GITHUB=(
 	"github.com"
 	"api.github.com"
@@ -210,9 +134,6 @@ readonly -a BUNDLE_GITHUB=(
 )
 
 # bundle_domains <name> -> prints the bundle's domains, one per line
-#
-# Returns non-zero for a name that is not a bundle, which is what makes the
-# lookup double as the validator for a `profile` entry.
 #
 # A case statement rather than an associative array or a nameref: the bundle
 # name comes out of attacker controlled JSON, and `local -n ref="BUNDLE_$name"`
@@ -230,25 +151,17 @@ bundle_domains() {
 	return 0
 }
 
-# The default gateway is not always the address the host answers on. Docker
-# Desktop routes host.docker.internal to a separate address, so allowHostPorts
-# has to permit both or a local database on the host stays unreachable.
 readonly HOST_INTERNAL_NAME="host.docker.internal"
 
-# The L7 sidecar's Compose service name (see the compose example this package
-# ships) and the port squid.conf binds. Only resolvable through the Docker
-# embedded resolver, the same way HOST_INTERNAL_NAME is.
+# The L7 sidecar's Compose service name and the port squid.conf binds. Only
+# resolvable through the Docker embedded resolver, like HOST_INTERNAL_NAME.
 readonly PROXY_HOST="egress-proxy"
 readonly PROXY_PORT=3128
-# Starting dev and the proxy together leaves squid not yet listening when the
-# anchor check runs; compose depends_on waits for the container, not the port.
-# Each attempt takes at least a second, so the attempt count is capped at the
-# same value; that keeps the limit effective when sleep is stubbed in tests.
+# compose depends_on waits for the container, not for squid to listen. Each
+# attempt takes at least a second, so the attempt count is capped at the same
+# value; that keeps the limit effective when sleep is stubbed in tests.
 readonly ANCHOR_WAIT_MAX_SECONDS=30
 
-# Ranges a host address may fall in. Anything else means the name was answered
-# by something other than Docker, and opening a port there would be a hole to an
-# arbitrary destination rather than to the host.
 readonly -a HOST_TARGET_RANGES=(
 	"10.0.0.0/8"
 	"100.64.0.0/10"
@@ -257,9 +170,8 @@ readonly -a HOST_TARGET_RANGES=(
 	"192.168.0.0/16"
 )
 
-# Ranges that must never appear in allowCidrs. Beyond RFC1918 this also covers
-# the Tailscale CGNAT range, which is the actual lateral movement risk on the
-# host side.
+# Ranges that must never appear in allowCidrs. 100.64.0.0/10 (Tailscale CGNAT)
+# is the lateral movement risk on the host side.
 readonly -a FORBIDDEN_CIDRS=(
 	"0.0.0.0/8"
 	"10.0.0.0/8"
@@ -326,23 +238,15 @@ die() {
 CONFIG_FILE=""
 RESOLV_CONF="$DEFAULT_RESOLV_CONF"
 MODE="enforce"
-# The realisation layer: "l7" or "l3". This initial value is what a run with
-# no config file at all gets, and it has to agree with what an omitted
-# `layer` means in a version 2 config: the default is L7, L3 only when asked
-# for. read_config overwrites it for every config it actually reads - "l3"
-# for a version 1 config (see the version check below), the config's own
-# choice for version 2. Read by the allowDomains loop in read_config, which
-# is the only place this value changes what a config may say today.
+# Initial value for a run with no config file; it has to agree with what an
+# omitted `layer` means in a version 2 config.
 LAYER="l7"
 APPLY_PHASE=0
 IPV6_CONTROL=0
 AUDIT_RECORDER=1
 declare -a RESOLVERS=()
 
-# The `profile` field as written, before bundle names are expanded. Empty by
-# default, which is also what an omitted field means: a run with no
-# configuration file at all and one whose configuration omits `profile` install
-# the same (empty) base profile.
+# The `profile` field as written, before bundle names are expanded.
 declare -a PROFILE_INPUT=()
 
 # Filled in by resolve_profile: the selected bundles and their domains, both in
@@ -357,19 +261,7 @@ declare -a CFG_PORT_RAW=()
 declare -a CFG_PORT_PAIRS=()
 declare -a CFG_CIDRS=()
 declare -a CFG_HOST_PORTS=()
-# Empty means no listening sshd, which is the default and what an omitted
-# `sshdPort` means. There is no built-in port any more: SSH into this container
-# goes through `docker exec sshd -i`, which owns no listening socket and is not
-# reachable through the network stack, so nothing needs an inbound port opened
-# for it.
-#
-# An inbound port is not a small concession. A permitted inbound connection
-# becomes an ESTABLISHED conntrack entry, and the OUTPUT chain accepts
-# ESTABLISHED before it consults the allowlist - so every byte the container
-# writes back on that connection leaves without passing the allowlist at all.
-# That is a reverse channel out of the container, which is precisely what this
-# script exists to prevent. Setting `sshdPort` is the declaration that this one
-# hole is wanted; the default is not to have it.
+# Inbound is closed unless this is set: README "inbound は既定で閉じています（`sshdPort`）".
 SSHD_PORT=""
 HOST_GATEWAY=""
 declare -a HOST_TARGETS=()
@@ -380,18 +272,6 @@ PROXY_TARGET=""
 
 # --- fail closed -------------------------------------------------------------
 
-# Panic table: everything dropped except loopback, plus - only when the
-# configuration asked for a listening sshd - the replies of an already
-# established inbound session on that port. Outbound ESTABLISHED is NOT kept -
-# that would let an exfil connection opened before the failure keep running,
-# which is exactly what this script exists to prevent. Interactive access
-# through `docker exec` does not use the network stack and survives regardless.
-#
-# This table is also applied on failures that happen BEFORE the configuration
-# has been read (a rejected schema, for instance), and there SSHD_PORT is still
-# empty, so no sshd rule is emitted. That is deliberate: at that point no port
-# has been agreed on, and inventing one would open an inbound hole the
-# configuration never asked for.
 emit_panic_filter() {
 	printf '%s\n' "*filter"
 	printf '%s\n' ":INPUT DROP [0:0]"
@@ -416,8 +296,6 @@ emit_panic_filter6() {
 	printf '%s\n' "COMMIT"
 }
 
-# Any failure once the apply phase has been entered must not leave the container
-# with an open network, no matter how far the rebuild got.
 on_exit() {
 	local rc=$?
 	trap - EXIT
@@ -428,10 +306,8 @@ on_exit() {
 	if [ "$APPLY_PHASE" = "1" ]; then
 		err "applying panic policy (egress DROP) after failure"
 		emit_panic_filter | iptables-restore 2>/dev/null
-		# Attempted unconditionally rather than only when IPV6_CONTROL is set:
-		# the apply phase now starts before the IPv6 check runs, so a failure in
-		# between would otherwise leave IPv6 untouched. A missing ip6tables makes
-		# this a no-op.
+		# Unconditional: a failure before the IPv6 check runs would otherwise leave IPv6
+		# untouched. A missing ip6tables makes this a no-op.
 		emit_panic_filter6 | ip6tables-restore 2>/dev/null
 		ipset destroy "$SET_V4_STAGING" 2>/dev/null
 	fi
@@ -460,13 +336,6 @@ is_ipv4() {
 	return 0
 }
 
-# True when the single address falls inside one of FORBIDDEN_CIDRS.
-#
-# allowCidrs is checked against these ranges, but a DNS answer was not, which
-# left a hole: an allowed domain whose zone is attacker controlled (or simply
-# poisoned) could answer 169.254.169.254 and put the cloud metadata service into
-# the allowlist. The agent can re-apply at will, so it also gets to choose when
-# the rebinding lands.
 is_forbidden_ipv4() {
 	local ip="$1" forbidden f_net f_len
 	for forbidden in "${FORBIDDEN_CIDRS[@]}"; do
@@ -479,12 +348,6 @@ is_forbidden_ipv4() {
 	return 1
 }
 
-# True when the address is one a host could plausibly answer on.
-#
-# host.docker.internal is the one name whose answer is deliberately allowed to
-# be a private address, so it cannot go through is_forbidden_ipv4. It still must
-# not open a port on an arbitrary internet host: a public answer means the name
-# was intercepted, not that the host moved.
 is_plausible_host_address() {
 	local ip="$1" range r_net r_len
 	for range in "${HOST_TARGET_RANGES[@]}"; do
@@ -507,14 +370,10 @@ ranges_overlap() {
 	[ "$a_start" -le "$b_end" ] && [ "$b_start" -le "$a_end" ]
 }
 
-# A domain must be plain ASCII host syntax. Wildcards are rejected outright.
-#
-# DNS offers no way to enumerate the subdomains of a zone, so a wildcard cannot
-# be turned into addresses. Accepting one would install a policy that does not
-# do what it says: the apex would be allowed and every subdomain silently
-# blocked. In a security setting "accepted but not honoured" is the worst
-# property to have, and a warning does not stop the author from believing the
-# subdomains are permitted. See docs/spec.md section 9.1.
+# A domain must be plain ASCII host syntax. Wildcards are rejected outright:
+# `*.example.com` is conventionally read as excluding the apex, so giving it an
+# apex-including meaning would reach further than what was written. See README
+# "ワイルドカードドメインは使えません".
 validate_domain() {
 	local d="$1"
 	[ -n "$d" ] || return 1
@@ -525,9 +384,6 @@ validate_domain() {
 	return 0
 }
 
-# version 2 only: a single leading dot means the domain and every subdomain
-# beneath it, so the dot is stripped before the rest of the string is judged
-# by the same hostname rule as validate_domain.
 validate_domain_v2() {
 	local d="$1"
 	if [ "${d:0:1}" = "." ]; then
@@ -598,12 +454,6 @@ parse_port_entry() {
 
 # --- base profile selection --------------------------------------------------
 
-# Expands PROFILE_INPUT into PROFILE_BUNDLES and PROFILE_DOMAINS.
-#
-# There is no name that means "all of them". A catch-all is how an allowlist
-# acquires destinations nobody chose - it is always easier to keep the umbrella
-# than to work out which bundles a project really uses - and the whole value of
-# an allowlist is that every entry was chosen.
 resolve_profile() {
 	PROFILE_BUNDLES=()
 	PROFILE_DOMAINS=()
@@ -612,23 +462,17 @@ resolve_profile() {
 	local name
 	for name in "${PROFILE_INPUT[@]:-}"; do
 		[ -n "$name" ] || continue
-		# Its own message rather than the generic one. Every existing
-		# configuration says "default", so this is the error the reader meets
-		# first, and "unknown profile: default" would tell them their spelling
-		# was wrong rather than that the concept is gone.
+		# Its own message: "unknown profile: default" would read as a spelling mistake
+		# rather than a concept that is gone.
 		[ "$name" != "default" ] ||
 			die "profile \"default\" no longer exists; list the bundles this project actually needs, e.g. \"profile\": [\"anthropic\", \"npm\", \"github\"]. Available bundles: $(join_comma "${PROFILE_BUNDLE_NAMES[@]}"). Omitting profile now selects no base profile at all."
-		# The lookup is the validator: a name with no bundle behind it would
-		# otherwise silently contribute nothing, which is the failure mode the
-		# unknown-field gate exists to prevent one level up.
+		# The lookup is the validator: a name with no bundle behind it would otherwise
+		# silently contribute nothing.
 		bundle_domains "$name" >/dev/null ||
 			die "unknown profile: $name (available bundles: $(join_comma "${PROFILE_BUNDLE_NAMES[@]}"))"
 		requested+=("$name")
 	done
 
-	# Walking the canonical order and keeping what was asked for does the
-	# deduplication and the ordering in one pass, so ["github","github"] and
-	# ["github"] cannot produce different policies.
 	local bundle req domain
 	for bundle in "${PROFILE_BUNDLE_NAMES[@]}"; do
 		for req in "${requested[@]:-}"; do
@@ -646,7 +490,6 @@ resolve_profile() {
 	return 0
 }
 
-# Renders the selected bundles for a human readable message.
 profile_label() {
 	if [ "${#PROFILE_BUNDLES[@]}" -eq 0 ]; then
 		printf '%s' "(none)"
@@ -667,10 +510,7 @@ profile_has_bundle() {
 # The one domain whose failure to resolve means the container has no working
 # network, rather than that one service is having a bad day.
 #
-# It used to be api.anthropic.com, which stopped being defensible once the
-# anthropic bundle became something a project can leave out: a policy that never
-# asked for that domain would have failed the liveness check every time. The
-# anchor is now the first domain the selected bundles contribute, falling back to
+# The anchor is the first domain the selected bundles contribute, falling back to
 # the first configured domain when no bundle is selected at all. Both lists are
 # in a fixed order, so the anchor is a property of the configuration and not of
 # the run.
@@ -701,21 +541,13 @@ anchor_domain() {
 
 # assert_config_is_root_owned <path>
 #
-# The configuration that is actually enforced must not be writable by the
-# unprivileged user; if it were, the agent could rewrite the policy and re-apply
-# it through the sudoers entry. Bind mounting a workspace file over
-# /etc/egress-guard/firewall.json is the realistic way to get this wrong, so it
-# is checked rather than assumed.
-# The containing directory is checked too: a directory the unprivileged user can
-# write to lets it unlink the file and put its own there, which no check on the
-# file alone can catch.
+# Catches the realistic misconfiguration - a workspace file bind mounted over
+# /etc/egress-guard/firewall.json - before it becomes policy. The containing
+# directory is checked too: a directory the unprivileged user can write to lets
+# it unlink the file and put its own there.
 #
-# This is not a defence against a racing attacker. The file is opened again by
-# stat and by every jq invocation, so a sufficiently fast swap between the check
-# and the reads would win. Closing that would need an fd held across all reads,
-# which bash cannot express. What the check does buy is catching the realistic
-# misconfiguration - a workspace file bind mounted over the fixed path - before
-# it becomes policy.
+# This is not a defence against a racing attacker: the file is opened again by
+# stat and by every jq invocation, and bash cannot hold an fd across all reads.
 assert_config_is_root_owned() {
 	local path="$1" dir uid mode
 	[ -n "$path" ] || return 0
@@ -762,25 +594,18 @@ read_config() {
 		die "$CONFIG_FILE must contain a JSON object"
 
 	# Control characters have to die here, before any value is read into a shell
-	# variable, because below this line they cannot be seen any more. `jq -r`
-	# writes a JSON \u0000 escape out as a real NUL byte, and neither command
-	# substitution nor `read` can carry one: the validators would then be judging
-	# a string the file does not contain. A newline splits one array entry into
-	# two `read` iterations and a tab splits one at IFS, with the same result.
-	#
-	# The risk is not shell injection - the validators still see whatever reaches
-	# them. It is that the value a human reviews in the diff stops being the value
-	# that ends up in the ipset, and human review is what I1 leans on. Keys are
-	# checked too: a NUL in one passes the unknown field gate below, and the field
-	# is then silently absent - accepted, never applied.
+	# variable. `jq -r` writes a JSON \u0000 escape out as a real NUL byte, which
+	# neither command substitution nor `read` can carry, and a newline or tab splits
+	# one entry into two at `read`. The validators would then judge a string the
+	# file does not contain, so the value a human reviews in the diff would no longer
+	# be the value that ends up in the ipset. Keys are checked too: a NUL in one
+	# passes the unknown field gate below and the field is silently absent.
 	jq -e '
 		([.. | strings] + [paths | .[] | strings])
 		| all(explode | all(. > 31 and . != 127))
 	' "$CONFIG_FILE" >/dev/null ||
 		die "$CONFIG_FILE contains a control character in a string or field name; these are invisible in a diff and are dropped before validation, so what you review would not be what takes effect"
 
-	# Reject unknown top level keys so that a typo in a future field name can
-	# never be silently ignored.
 	local key
 	while read -r key; do
 		case "$key" in
@@ -813,10 +638,6 @@ read_config() {
 	*) die "unsupported schema version: $version (supported: $(join_comma "${SUPPORTED_SCHEMA_VERSIONS[@]}"))" ;;
 	esac
 
-	# `layer` is new in version 2 and reaches back no further: a version 1
-	# config is what this script has always run as, and letting the field
-	# change that meaning would make the version number stop describing the
-	# schema it names.
 	if [ "$(jq 'has("layer")' "$CONFIG_FILE")" = "true" ] && [ "$version" != "2" ]; then
 		die "the layer field is only accepted when version is 2 (found version $version)"
 	fi
@@ -830,18 +651,10 @@ read_config() {
 		LAYER="l3"
 	fi
 
-	# Read before the domain loop below needs it, and reported here rather than
-	# only implied by a later rejection: the two things l3 cannot express
-	# (a leading dot, a host whose address moves) are worth knowing about before
-	# either is hit, not just when one is.
 	if [ "$LAYER" = "l3" ]; then
 		warn "layer l3 cannot express a leading dot domain (matches the domain and every subdomain) or a host whose address changes over time; both need layer l7 (the default)"
 	fi
 
-	# A bare string is read as a one element list, so the two spellings of
-	# "select this one bundle" cannot drift apart. An absent field and an empty
-	# array both come out empty, which is the same thing under this schema: no
-	# base profile.
 	PROFILE_INPUT=()
 	local entry
 	while read -r entry; do
@@ -854,21 +667,15 @@ read_config() {
 	MODE="$(jq -r '.mode // "enforce"' "$CONFIG_FILE")"
 
 	while read -r entry; do
-		# An empty array entry is not "nothing to check" the way an empty
-		# CONFIG_FILE path is: it came from a value the author wrote inside
-		# allowDomains, and skipping it silently would accept a config the
-		# ledger says is rejected.
+		# An empty entry is a value the author wrote, unlike an empty CONFIG_FILE path,
+		# so skipping it silently would accept an invalid config.
 		[ -n "$entry" ] || die "rejected allowDomains entry: an empty string is not a valid host name"
 		# Worth its own message: "rejected: *.example.com" on its own reads like a
 		# syntax complaint, and the author needs to know what to write instead.
-		# `*.example.com` is conventionally read as excluding the apex, so giving
-		# it apex-including meaning would make the entry reach further than what
-		# was written - the leading dot form says that explicitly instead.
 		if [[ "$entry" == *"*"* ]]; then
-			# Where to go looking for the hosts actually needed differs by layer:
-			# l3 records blocked destinations in an ipset; l7 realises audit as a
-			# proxy behaviour instead (design.md §2.24) and leaves that record in
-			# the proxy's own log.
+			# Where to look for the hosts actually needed differs by layer: l3 records
+			# blocked destinations in an ipset; under l7 audit is a proxy behaviour and the
+			# record is in the proxy's own log.
 			if [ "$LAYER" = "l7" ]; then
 				die "rejected allowDomains entry: $entry - wildcards are not supported. Write a leading dot instead: .example.com matches the domain and every subdomain beneath it. Run in audit mode and read the proxy sidecar's log to find out which hosts you actually need."
 			else
@@ -885,11 +692,6 @@ read_config() {
 		fi
 		if [ "$version" = "2" ]; then
 			validate_domain_v2 "$entry" || die "rejected allowDomains entry: $entry"
-			# The l3 layer builds the allowlist from resolved A records, one host
-			# at a time, and has no way to enumerate a zone's subdomains - the
-			# same limit the wildcard rejection above exists for. Accepting the
-			# leading dot form here would let the apex through and drop every
-			# subdomain without saying so.
 			if [ "${entry:0:1}" = "." ] && [ "$LAYER" = "l3" ]; then
 				die "rejected allowDomains entry: $entry - a leading dot cannot be honoured under the l3 layer, which has no way to enumerate a zone's subdomains. List the subdomains individually, or select l7 (the default)."
 			fi
@@ -900,9 +702,6 @@ read_config() {
 	done < <(jq -r '(.allowDomains // [])[]' "$CONFIG_FILE")
 
 	while read -r entry; do
-		# Same reasoning as the allowDomains loop above: an empty array entry
-		# came from a value the author wrote, and skipping it silently would
-		# accept a config the CIDR validator would otherwise never see.
 		[ -n "$entry" ] || die "rejected allowCidrs entry: an empty string is not a valid CIDR"
 		validate_cidr "$entry" ||
 			die "rejected allowCidrs entry: $entry (too broad, private, or malformed)"
@@ -915,11 +714,6 @@ read_config() {
 		CFG_HOST_PORTS+=("$entry")
 	done < <(jq -r '(.allowHostPorts // [])[]' "$CONFIG_FILE")
 
-	# `empty` rather than a default: an omitted field leaves SSHD_PORT empty and
-	# no inbound port is opened at all. Only a port that was actually written
-	# down is validated, and it is validated exactly as before - 0 is not a way
-	# to spell "disabled", it is a port number that does not exist, and it is
-	# refused. Leaving the field out is how the port is disabled.
 	SSHD_PORT="$(jq -r '.sshdPort // empty' "$CONFIG_FILE")"
 	if [ -n "$SSHD_PORT" ]; then
 		validate_port "$SSHD_PORT" || die "rejected sshdPort: $SSHD_PORT"
@@ -963,15 +757,10 @@ require_ipv6_control() {
 	warn "IPv6 stack is not present in this container; skipping ip6tables"
 }
 
-# The sudoers entry names a fixed path. This checks that the file actually
-# sitting at that path is the root owned one - that the entry does not point
-# into a directory the unprivileged user can write to, with node_modules being
-# the classic mistake.
-#
-# Against a deliberately planted script this proves nothing: the planted copy
-# would simply not contain the check. What it catches is the honest
-# misconfiguration, which is the realistic one, and it removes the need for the
-# reader to verify the placement by hand after every rebuild.
+# Catches the honest misconfiguration - the sudoers entry pointing into a
+# directory the unprivileged user can write to, with node_modules the classic
+# mistake. Against a deliberately planted script it proves nothing: the planted
+# copy would not contain the check.
 #
 # Only meaningful under sudo. A root shell running the script straight from a
 # checkout is a development case, not a deployment.
@@ -1004,12 +793,8 @@ require_commands() {
 	command -v aggregate >/dev/null 2>&1 || warn "aggregate not found, GitHub ranges will not be compacted"
 }
 
-# DNS is pinned to the resolvers the container was actually given, which is not
-# always the Docker embedded one: 127.0.0.11 only appears on user defined
-# networks, while a container on the default bridge gets the host's resolver
-# written straight into resolv.conf. Pinning to whatever is configured keeps the
-# property that matters - queries may only go to the assigned resolver, never to
-# an arbitrary external nameserver.
+# The resolvers come from resolv.conf, not a constant: 127.0.0.11 only appears
+# on user defined networks. See README "DNS リゾルバ".
 #
 # resolv.conf is root owned and written by Docker; the unprivileged user cannot
 # point this at a resolver of its choosing. Addresses are validated anyway
@@ -1046,33 +831,26 @@ detect_resolvers() {
 
 # --- allowlist construction --------------------------------------------------
 
-# The live set is only ever referenced by name from the rules; its contents are
-# rebuilt in a staging set and swapped in atomically. Nothing observes a
-# partially populated allowlist, and the rebuild does not depend on the previous
-# contents, which is what makes repeated runs converge.
+# The rules reference the live set only by name; it is rebuilt in a staging set
+# and swapped in, so nothing observes a partially populated allowlist and
+# repeated runs converge.
 prepare_allowset() {
-	# On the very first run the live set has to exist before any rule can
-	# reference it. Creating it empty is harmless: the rules are not installed
-	# until after the swap.
+	# On the very first run the live set has to exist before any rule can reference
+	# it. Creating it empty is harmless: the rules are not installed until after
+	# the swap.
 	ipset create -exist "$SET_V4" hash:net family inet maxelem 262144
 	ipset destroy "$SET_V4_STAGING" 2>/dev/null || true
 	ipset create "$SET_V4_STAGING" hash:net family inet maxelem 262144
 
-	# Blocked-destination observation moves to the proxy's own log for names
-	# (see squid.conf) - this ipset is what the domain and CIDR recorder
-	# writes to, and under l7 the final table never references it, so it
-	# would just be dead state. This does not carry over to the DNS side:
-	# attempts at unassigned resolvers are still refused and still logged via
-	# the fw-dns-drop: LOG rule (emit_dns_pinning), just not added to a set -
-	# the proxy never sees port 53 traffic, so there is nowhere for that
-	# particular record to move to.
+	# Under l7 the proxy's own log records blocked names (see squid.conf) and the
+	# final table never references this ipset. DNS attempts at unassigned resolvers
+	# are still logged via the fw-dns-drop: LOG rule (emit_dns_pinning) but not added
+	# to a set: the proxy never sees port 53 traffic.
 	if [ "$LAYER" = "l7" ]; then
 		AUDIT_RECORDER=0
 		return 0
 	fi
 
-	# Deliberately NOT recreated: the point is to accumulate across runs. Entries
-	# expire on their own through the set's timeout.
 	if ! ipset create -exist "$SET_V4_AUDIT" hash:ip family inet \
 		timeout "$AUDIT_TIMEOUT" maxelem 65536 2>/dev/null; then
 		warn "could not create $SET_V4_AUDIT; blocked destinations will not be recorded"
@@ -1118,22 +896,15 @@ add_domain() {
 		return 1
 	fi
 
-	# Under l7 the proxy ACL (print_proxy_acl) is what carries name based
-	# policy, and dev side resolution of a plain name buys nothing any more -
-	# not even liveness, now that verify_anchor_reachable shows that through
-	# the proxy instead. A dev that cannot resolve external names at all
-	# (an internal only Docker network, for instance) would otherwise turn
-	# every such name into a "failed to resolve" warning on every run, which
-	# is not informative when the failure is the network layout working as
-	# intended rather than a configuration problem.
+	# Under l7 the proxy ACL carries name based policy, and dev side resolution of
+	# a plain name buys nothing. A dev that cannot resolve external names (an
+	# internal only Docker network, for instance) would otherwise warn "failed to
+	# resolve" for every such name on every run.
 	if [ "$LAYER" = "l7" ]; then
 		return 1
 	fi
 
 	while read -r ip; do
-		# A name is not allowed to smuggle a private address into the allowlist.
-		# allowCidrs is checked against the same ranges; without this the DNS
-		# path would be a way around that check.
 		if is_forbidden_ipv4 "$ip"; then
 			warn "$name resolved to $ip, which is in a forbidden range; that address is not allowed"
 			rejected=1
@@ -1155,10 +926,6 @@ add_domain() {
 	return 0
 }
 
-# Runs after the real table is in place, because reaching the meta API needs the
-# egress that only that table grants. Purely additive and best effort: the core
-# GitHub hosts are already in the set from DNS, so a failure here costs the
-# extra ranges and nothing else.
 add_github_meta_ranges() {
 	local meta cidr count=0
 	meta="$(curl -fsS --connect-timeout 5 --max-time 15 https://api.github.com/meta 2>/dev/null || true)"
@@ -1168,15 +935,13 @@ add_github_meta_ranges() {
 		return 0
 	fi
 
-	# The jq filter selects the address family: `^[0-9]` alone would let
-	# 2606:...-style IPv6 prefixes through. It is a filter, not a validator - a
-	# string like 999999999999999999.1.1.1/32 passes it too - so nothing here is
-	# trusted beyond "this is meant to be an IPv4 prefix".
+	# The jq filter selects the address family only: `^[0-9]` alone would let
+	# 2606:...-style IPv6 prefixes through, and it is not a validator - a string
+	# like 999999999999999999.1.1.1/32 passes it too.
 	#
-	# Reading the whole extraction into a variable first is what makes a partial
-	# response visible. As a process substitution feeding `while read`, a jq that
-	# died halfway just ended the loop, and the run reported the ranges it did get
-	# as though that were all of them.
+	# The extraction is read into a variable first: as a process substitution
+	# feeding `while read`, a jq that died halfway just ended the loop, and the run
+	# reported the ranges it did get as though that were all of them.
 	local raw jq_rc=0
 	raw="$(printf '%s' "$meta" |
 		jq -r '(.web + .api + .git)[] | select(type == "string") | select(test("^[0-9]+[.]"))')" ||
@@ -1185,9 +950,9 @@ add_github_meta_ranges() {
 		warn "the GitHub meta response could not be read to the end; allowing only the ranges that were readable"
 	fi
 
-	# validate_cidr runs BEFORE aggregate, not after. aggregate is an external
-	# command with build-dependent behaviour, and handing it input it does not
-	# understand makes the outcome depend on which one is installed.
+	# validate_cidr runs BEFORE aggregate: aggregate is an external command with
+	# build-dependent behaviour, and input it does not understand makes the outcome
+	# depend on which one is installed.
 	local -a ranges=()
 	local rejected=0
 	while read -r cidr; do
@@ -1213,8 +978,6 @@ add_github_meta_ranges() {
 		compacted="$(printf '%s\n' "${ranges[@]}")"
 	fi
 
-	# Re-validated on the way out. aggregate merges prefixes, so its output is not
-	# the input, and only checked values may reach the set.
 	while read -r cidr; do
 		[ -n "$cidr" ] || continue
 		if validate_cidr "$cidr"; then
@@ -1226,16 +989,13 @@ add_github_meta_ranges() {
 	done <<<"$compacted"
 
 	info "allowed $count GitHub ranges from the meta API"
-	# Silence here would read as "everything on offer was allowed". The set is
-	# additive and the core hosts are already in it from DNS, so a short list is
-	# survivable - being unable to tell it apart from a complete one is not.
 	if [ "$rejected" -gt 0 ]; then
 		warn "$rejected GitHub meta entries did not pass CIDR validation and were not allowed"
 	fi
 }
 
-# Name resolution only. Everything here works under the bootstrap policy, which
-# permits the Docker resolver and nothing else.
+# Runs under the bootstrap policy, which permits only the assigned resolvers.
+# Under l7 no name is resolved here; only allowCidrs are added.
 build_allowlist() {
 	local domain anchor resolved_anchor=0
 	anchor="$(anchor_domain)"
@@ -1256,14 +1016,8 @@ build_allowlist() {
 
 	# Checked after both lists rather than after the base profile, because with
 	# no bundle selected the anchor comes from allowDomains and does not exist
-	# yet at the earlier point.
-	#
-	# Under l7, add_domain no longer resolves a plain name at all, so
-	# resolved_anchor can never become 1 here - the die below would fire on
-	# every l7 config that has an anchor, which is not what changed. Liveness
-	# for l7 is shown afterwards by verify_anchor_reachable, through the
-	# proxy; this function only still owns the "no anchor at all" case, which
-	# is unaffected by which layer is doing the resolving.
+	# yet at the earlier point. Under l7 nothing is resolved here, and liveness is
+	# shown by verify_anchor_reachable through the proxy instead.
 	if [ "$LAYER" != "l7" ]; then
 		if [ -n "$anchor" ]; then
 			[ "$resolved_anchor" = "1" ] ||
@@ -1309,19 +1063,15 @@ emit_dns_pinning() {
 	local with_recorder="$1"
 
 	# Only the assigned resolvers may be queried; port 53 to anywhere else is a
-	# tunnelling attempt. A query to the Docker embedded resolver leaves through
-	# lo and is already accepted by the loopback rule, so the explicit rule below
-	# covers the DNAT'ed path.
+	# tunnelling attempt. A query to the Docker embedded resolver is DNAT'ed in nat
+	# OUTPUT before the filter table sees it, so the `lo` rule accepts it and the
+	# explicit rule below only matters for a resolver that is not the embedded one.
 	local resolver
 	for resolver in "${RESOLVERS[@]}"; do
 		printf '%s\n' "-A OUTPUT -d $resolver/32 -p udp --dport 53 -j ACCEPT"
 		printf '%s\n' "-A OUTPUT -d $resolver/32 -p tcp --dport 53 -j ACCEPT"
 	done
 
-	# These DROPs sit in front of the allowlist, so without a recorder of their
-	# own an attempt to reach an external nameserver would leave no trace at all
-	# - and that attempt is the single most interesting signal the set can hold.
-	# Only packets that got past the resolver ACCEPTs above reach this point.
 	if [ "$with_recorder" = "1" ]; then
 		printf '%s\n' "-A OUTPUT -p udp --dport 53 -j SET --add-set $SET_V4_AUDIT dst --exist"
 		printf '%s\n' "-A OUTPUT -p tcp --dport 53 -j SET --add-set $SET_V4_AUDIT dst --exist"
@@ -1333,10 +1083,6 @@ emit_dns_pinning() {
 	printf '%s\n' "-A OUTPUT -p tcp --dport 53 -j DROP"
 }
 
-# Installed before the script uses the network at all, so that every name
-# resolution and every fetch this run performs already happens under a closed
-# policy. It permits exactly what the rebuild needs: loopback, the Docker
-# resolver and the sessions that are already open.
 emit_bootstrap_v4() {
 	printf '%s\n' "*filter"
 	printf '%s\n' ":INPUT DROP [0:0]"
@@ -1356,9 +1102,6 @@ emit_bootstrap_v4() {
 	printf '%s\n' "COMMIT"
 }
 
-# The only branch point between the two realisation layers (design.md §2.24).
-# Everything else - validation, bootstrap, panic, DNS pinning, IPv6 - is
-# shared and does not look at LAYER at all.
 emit_filter_v4() {
 	if [ "$LAYER" = "l7" ]; then
 		emit_filter_v4_l7
@@ -1387,12 +1130,6 @@ emit_filter_v4_l3() {
 	printf '%s\n' "-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
 	printf '%s\n' "-A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
 
-	# Inbound: nothing new is accepted unless the configuration named an sshd
-	# port, in which case that one port is opened; everything else is covered by
-	# the established rule above. An accepted inbound connection also makes the
-	# container's replies on it ESTABLISHED, and the OUTPUT accept above lets
-	# those out without consulting the allowlist, so the open port is a channel
-	# out as much as in. That is why it has to be asked for.
 	if [ -n "$SSHD_PORT" ]; then
 		printf '%s\n' "-A INPUT -p tcp --dport $SSHD_PORT -m conntrack --ctstate NEW -j ACCEPT"
 	fi
@@ -1410,16 +1147,13 @@ emit_filter_v4_l3() {
 
 	printf '%s\n' "-A OUTPUT -m set --match-set $SET_V4 dst -j ACCEPT"
 
-	# Non-terminating: the packet carries on to the LOG/REJECT rules below. Only
-	# destinations that got past the allowlist reach this point, so the set ends
-	# up holding exactly the addresses a policy author needs to look at.
+	# Non-terminating: the packet carries on to the LOG/REJECT rules below, so the
+	# set ends up holding exactly the destinations that got past the allowlist.
 	if [ "$AUDIT_RECORDER" = "1" ]; then
 		printf '%s\n' "-A OUTPUT -j SET --add-set $SET_V4_AUDIT dst --exist"
 	fi
 
 	if [ "$MODE" = "audit" ]; then
-		# Log what would have been dropped, but let it through so the policy can
-		# be grown from real traffic.
 		log_line OUTPUT "fw-audit: "
 	else
 		log_line OUTPUT "fw-drop: "
@@ -1429,18 +1163,11 @@ emit_filter_v4_l3() {
 	printf '%s\n' "COMMIT"
 }
 
-# L7's final table: proxy destination, DNS pinning, loopback, allowCidrs and
-# allowHostPorts. Domain names are not this table's business any more - the
-# proxy ACL (print_proxy_acl) carries them, and build_allowlist does not add
-# their resolved addresses to $SET_V4 under this layer, so the match-set rule
-# below can only ever match a configured CIDR.
-#
-# `mode` does not reach this function. L7 realises audit as a proxy
-# behaviour (allow-and-record by name, see squid.conf) rather than an
-# iptables state - OUTPUT never becomes ACCEPT here, in either mode, so a
-# connection that skips the proxy is refused regardless of `mode`. No
-# recorder either: prepare_allowset does not create $SET_V4_AUDIT for this
-# layer, so there is nothing for a SET rule to add to.
+# `mode` does not reach this function: under l7 audit is a proxy behaviour
+# (allow and record by name, see squid.conf), and OUTPUT never becomes ACCEPT
+# here, so a connection that skips the proxy is refused in either mode. There is
+# no recorder either: prepare_allowset does not create $SET_V4_AUDIT for this
+# layer.
 emit_filter_v4_l7() {
 	printf '%s\n' "*filter"
 	printf '%s\n' ":INPUT DROP [0:0]"
@@ -1468,9 +1195,8 @@ emit_filter_v4_l7() {
 		done
 	fi
 
-	# allowCidrs are addresses, not names, so they stay a direct iptables
-	# accept under L7 the same as under L3 - proxy only mediates name based
-	# policy, and does not replace an address the author wrote down directly.
+	# allowCidrs stay a direct iptables accept under l7: the proxy only mediates
+	# names.
 	printf '%s\n' "-A OUTPUT -m set --match-set $SET_V4 dst -j ACCEPT"
 
 	if [ -n "$PROXY_TARGET" ]; then
@@ -1492,35 +1218,19 @@ emit_filter_v6() {
 	printf '%s\n' "-A OUTPUT -o lo -j ACCEPT"
 	printf '%s\n' "-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
 
-	# No IPv6 allowlist by design: the ipset is v4 only and every v6 destination
-	# is refused, in audit mode too. Logged so an audit run still shows what
-	# tried to leave over v6.
 	log_line OUTPUT "fw-drop6: "
 
-	# REJECT rather than relying on the DROP policy, which is what IPv4 does for
-	# unlisted destinations. A silent DROP makes an allowed host that also has a
-	# AAAA record reachable only after a timeout: address selection (RFC 6724)
-	# tries IPv6 first, gets no answer, and how long the client waits before
-	# falling back to IPv4 depends on whether it implements Happy Eyeballs. That
-	# hands the reachability of a correctly allowed host to the client library.
-	# An explicit refusal makes the fallback immediate and costs nothing - the
-	# ICMPv6 is generated locally and delivered to the local socket, so nothing
-	# reaches the wire.
-	#
-	# The chain policy stays DROP so that a rejected transaction still fails
-	# closed. The panic table keeps the silent drop on both families: fast
-	# failure is worth an explicit refusal in normal operation, but the panic
-	# table is the state where the fewest assumptions should hold.
+	# REJECT rather than relying on the DROP policy: a silent DROP makes an allowed
+	# host that also has an AAAA record reachable only after a timeout, because
+	# address selection (RFC 6724) tries IPv6 first and how long the client waits
+	# before falling back to IPv4 depends on whether it implements Happy Eyeballs.
+	# The ICMPv6 is generated locally and delivered to the local socket, so nothing
+	# reaches the wire. The chain policy stays DROP so that a rejected transaction
+	# still fails closed.
 	printf '%s\n' "-A OUTPUT -j REJECT --reject-with icmp6-adm-prohibited"
 	printf '%s\n' "COMMIT"
 }
 
-# Phase one: shut the container before this script sends a single packet.
-#
-# IPv6 goes straight to its final state because it has no allowlist to build,
-# which also removes the gap that would otherwise exist between the IPv4 and
-# IPv6 transactions - the two families cannot be switched in one transaction
-# with iptables. IPv4 gets the bootstrap table until the allowlist is ready.
 close_network() {
 	if [ "$IPV6_CONTROL" = "1" ]; then
 		emit_filter_v6 | ip6tables-restore ||
@@ -1533,12 +1243,8 @@ close_network() {
 	info "network closed; building the allowlist under the bootstrap policy"
 }
 
-# Phase two: swap the finished allowlist in and install the real table.
-#
-# iptables-restore replaces only the tables named in its input, so nat and
-# mangle - and with them Docker's DNS DNAT - are untouched. The swap happens
-# while the bootstrap table is live, and that table does not reference the set,
-# so no rule ever sees a half built allowlist.
+# The swap happens while the bootstrap table is live, and that table does not
+# reference the set, so no rule ever sees a half built allowlist.
 apply_rules() {
 	commit_allowset
 
@@ -1566,17 +1272,14 @@ detect_host_gateway() {
 	if [ -n "$HOST_GATEWAY" ] && ! is_ipv4 "$HOST_GATEWAY"; then
 		HOST_GATEWAY=""
 	fi
-	# Not fatal on its own: host.docker.internal may still resolve. The decision
-	# is made in resolve_host_targets, once both candidates are known.
 	if [ -z "$HOST_GATEWAY" ] && [ "${#CFG_HOST_PORTS[@]}" -gt 0 ]; then
 		warn "the default gateway could not be detected; falling back to $HOST_INTERNAL_NAME for allowHostPorts"
 	fi
 }
 
-# Addresses that allowHostPorts opens. Runs under the bootstrap policy, after
-# the network is closed: host.docker.internal comes from /etc/hosts on the
-# default bridge and from the embedded resolver on a user defined network, and
-# both paths are available there.
+# Runs under the bootstrap policy: host.docker.internal comes from /etc/hosts on
+# the default bridge and from the embedded resolver on a user defined network,
+# and both are available there.
 resolve_host_targets() {
 	HOST_TARGETS=()
 	[ "${#CFG_HOST_PORTS[@]}" -gt 0 ] || return 0
@@ -1601,14 +1304,9 @@ resolve_host_targets() {
 		die "allowHostPorts is set but neither the default gateway nor $HOST_INTERNAL_NAME could be resolved"
 }
 
-# The L7 final table's one required destination. Runs under the bootstrap
-# policy, after the network is closed, the same as resolve_host_targets:
-# PROXY_HOST is a Compose service name and only resolves through the Docker
-# embedded resolver.
-#
-# Unlike allowHostPorts, this is not optional under L7 - without it the final
-# table would have no way out at all, which is a worse failure than the panic
-# table this falls back to.
+# Runs under the bootstrap policy: PROXY_HOST is a Compose service name and only
+# resolves through the Docker embedded resolver. Required under l7, because
+# without it the final table would have no way out at all.
 resolve_proxy_target() {
 	PROXY_TARGET=""
 	[ "$LAYER" = "l7" ] || return 0
@@ -1628,25 +1326,15 @@ resolve_proxy_target() {
 		die "layer l7 requires the $PROXY_HOST sidecar to be reachable, and it could not be resolved"
 }
 
-# L7's replacement for the anchor liveness check build_allowlist performs
-# under l3. There, a resolved address is proof the network works; under l7
-# build_allowlist resolves nothing, and the final table has no accept for the
-# anchor's address anyway - only for the proxy - so the only way left to show
-# the anchor is alive is a CONNECT tunnel to it through the proxy. Runs after
-# apply_rules, because the proxy accept this dials does not exist before
-# then. A failed tunnel carries the same weight the unresolved anchor used
-# to: a non-zero exit here feeds the same on_exit trap into the panic table.
+# L7's replacement for the anchor liveness check build_allowlist performs under
+# l3: under l7 nothing is resolved and the final table accepts only the proxy,
+# so a CONNECT tunnel through it is the only way left to show the anchor is
+# alive. Runs after apply_rules, because the proxy accept it dials does not
+# exist before then.
 #
-# Only the tunnel opening is checked, not what is behind it: a CONNECT that
-# reaches the proxy and gets refused by its ACL, or a proxy that is down, are
-# both failures here, while a TLS handshake or certificate failure past an
-# opened tunnel is not - the overall curl exit status cannot tell the two
-# apart (a CA bundle problem exits non-zero exactly like a refused CONNECT
-# would), so this reads %{http_connect}, curl's own record of the response
-# code the proxy gave to the CONNECT, instead. "200" is the only passing
-# value. "000" (no answer at all) is retried for a bounded time, since the
-# proxy may still be starting; every other value is a refusal, which waiting
-# does not change, so it fails at once.
+# It reads %{http_connect} rather than curl's exit status: a CA bundle problem
+# exits non-zero exactly like a refused CONNECT, and only the tunnel opening is
+# being checked.
 verify_anchor_reachable() {
 	local anchor connect_code attempt=0 started=$SECONDS
 	anchor="$(anchor_domain)"
@@ -1718,12 +1406,10 @@ dns_answers() {
 }
 
 # Addresses of a name that are eligible for the allowlist, i.e. exactly what
-# add_domain would have installed.
-#
-# Self verification has to use this rather than resolve_domain: a domain whose
-# answers are all in a forbidden range is a warn-and-continue case when the
-# allowlist is built, so treating it as a verification failure here would turn
-# the same situation into a panic.
+# add_domain would have installed. Self verification has to use this rather than
+# resolve_domain: a domain whose answers are all in a forbidden range is a
+# warn-and-continue case when the allowlist is built, so treating it as a
+# verification failure here would turn the same situation into a panic.
 allowlistable_addresses() {
 	local name="$1" ip
 	while read -r ip; do
@@ -1733,13 +1419,11 @@ allowlistable_addresses() {
 	done < <(resolve_domain "$name")
 }
 
-# True when at least one of the given addresses is in the allowlist.
-#
 # Deliberately not "the first address must be in the set". A large CDN behind
 # DNS round robin returns a different subset of its addresses on every query, so
 # comparing one address picked at build time against one picked at verify time
-# fails at random on a policy that is entirely correct - and a failed
-# verification takes the container down with it.
+# fails at random on a correct policy - and a failed verification takes the
+# container down with it.
 any_in_allowset() {
 	local ip
 	while read -r ip; do
@@ -1751,8 +1435,6 @@ any_in_allowset() {
 	return 1
 }
 
-# Prints the first probe host whose addresses are all outside the allowlist, or
-# nothing when every candidate turns out to be allowed.
 pick_blocked_probe() {
 	local candidate ip
 	for candidate in "${EGRESS_PROBES[@]}"; do
@@ -1786,22 +1468,13 @@ probe_any_resolves() {
 self_verify() {
 	info "running self verification"
 
-	# The same anchor the allowlist was built against, so that a policy which
-	# left the anthropic bundle out is not checked against a domain it never
-	# asked for.
 	local anchor
 	anchor="$(anchor_domain)"
 
 	if [ "$LAYER" = "l7" ]; then
-		# The anchor's liveness was already shown through the proxy by
-		# verify_anchor_reachable before self_verify ran, so asking the
-		# resolver about $anchor here would test DNS, not egress. What is
-		# worth knowing under l7 is whether the assigned resolver forwards
-		# an external name at all: a dev container that still has that path
-		# open can move data out through DNS without this script's
-		# allowlist ever seeing it. Neither outcome fails the run - this is
-		# information for whoever reads the apply log, not a check the
-		# policy is held to.
+		# Information for whoever reads the apply log, not a check the policy is held to:
+		# a dev that still has an external DNS path open can move data out through it
+		# without this script's allowlist ever seeing it.
 		if dns_answers "" "${EGRESS_PROBES[0]}"; then
 			warn "the assigned resolver answered for ${EGRESS_PROBES[0]}; external DNS is still being forwarded, which is a data exfiltration path this firewall cannot see"
 		else
@@ -1830,10 +1503,6 @@ self_verify() {
 		warn "verify SKIP: every DNS probe address is also a configured resolver"
 	fi
 	if [ "$LAYER" = "l7" ]; then
-		# This would reach $anchor directly, but the L7 final table has no
-		# accept for it any more - only the proxy does, and the check would
-		# need to go through the proxy to mean anything. Standing up a proxy
-		# to check against is outside what this script can do on its own.
 		info "verify SKIP: allowed host reachability (only reachable through the proxy under layer l7, which this check does not go through)"
 	elif [ -n "$anchor" ]; then
 		verify_step "allowed host is reachable ($anchor)" pass \
@@ -1843,15 +1512,10 @@ self_verify() {
 	fi
 
 	if [ "$LAYER" = "l7" ]; then
-		# Blocking of unlisted hosts is the proxy ACL's job, and a direct
-		# curl from here never goes through the proxy, so a failure to
-		# connect proves nothing about it. Direct paths are closed by the
-		# final table and the network itself.
 		info "verify SKIP: unlisted host reachability (blocked by the proxy ACL under layer l7, which this check does not go through)"
 	elif [ "$MODE" = "enforce" ]; then
-		# The probe has to be a host that is genuinely outside the allowlist.
-		# Hardcoding one breaks the moment a project adds it to allowDomains -
-		# a correct configuration would then fail the self check.
+		# The probe has to be a host that is genuinely outside the allowlist: a
+		# hardcoded one would fail a correct configuration that adds it to allowDomains.
 		local egress_probe=""
 		egress_probe="$(pick_blocked_probe)"
 		if [ -n "$egress_probe" ]; then
@@ -1868,11 +1532,6 @@ self_verify() {
 
 	# Project specific entries are checked against the ipset rather than by
 	# connecting: they are frequently non HTTP services (databases and such).
-	#
-	# Skipped entirely under l7: build_allowlist does not add a domain's
-	# resolved address to $SET_V4 for this layer (the proxy ACL carries the
-	# name instead), so the set membership this checks for is never there by
-	# design, not by failure.
 	if [ "$LAYER" = "l7" ]; then
 		if [ "${#CFG_DOMAINS[@]}" -gt 0 ]; then
 			info "verify SKIP: firewall.json domains (realised by the proxy ACL under layer l7, not this ipset)"
@@ -1890,8 +1549,8 @@ self_verify() {
 			checked=1
 		done
 		if [ "$configured" = "1" ] && [ "$checked" = "0" ]; then
-			# Not a failure: per spec a domain that will not resolve is a warn and
-			# continue case. It must be visible rather than silently skipped.
+			# Not a failure: a domain that will not resolve is a warn-and-continue case
+			# when the allowlist is built, so it is reported rather than silently skipped.
 			warn "verify SKIP: none of the ${#CFG_DOMAINS[@]} firewall.json domains resolved, so none could be checked"
 		fi
 	fi
@@ -1919,13 +1578,9 @@ self_verify() {
 
 # print_list <label>, entries on stdin one per line
 #
-# Prints a section of the listing. An empty section is spelled out as "(none)"
-# rather than left blank, so that "nothing is configured here" and "the output
-# was cut off" cannot look the same to whoever is reading it.
-#
-# Entries arrive on stdin rather than as arguments because the caller's arrays
-# are frequently empty, and "${arr[@]}" under `set -u` is the kind of expansion
-# that turns an empty section into a stray blank entry.
+# An empty section prints "(none)" so that it cannot be mistaken for truncated
+# output. Entries come on stdin because "${arr[@]}" of an empty array under
+# `set -u` turns an empty section into a stray blank entry.
 print_list() {
 	local label="$1" line count=0
 	printf '%s:\n' "$label"
@@ -1938,12 +1593,6 @@ print_list() {
 	return 0
 }
 
-# Writes the policy that an apply would install, without applying anything.
-#
-# This resolves no names and fetches nothing: the whole point is that an agent
-# can ask what it is allowed to reach without that question itself needing
-# egress, and without root. What it cannot show is the GitHub meta ranges, which
-# only exist after a fetch - hence the note at the bottom.
 print_allowlist() {
 	printf 'mode: %s\n' "$MODE"
 	printf 'profile: %s\n' "$(profile_label)"
@@ -2028,12 +1677,8 @@ subsume_domains() {
 	done
 }
 
-# Writes the domain ACL a proxy sidecar would load: one hostname per line,
-# nothing else. Building it here rather than at image build time keeps the
-# transform under the same test suite as the schema it reads.
-#
-# Like print_allowlist, this resolves and fetches nothing, so it runs from
-# inside a container whose egress is already closed, unprivileged.
+# Built here rather than at image build time so the transform sits under the
+# same tests as the schema it reads.
 print_proxy_acl() {
 	printf '%s\n' "${PROFILE_DOMAINS[@]:-}" "${CFG_DOMAINS[@]:-}" |
 		LC_ALL=C sort -u |
@@ -2145,13 +1790,12 @@ main() {
 
 	command -v jq >/dev/null 2>&1 || die "required command not found: jq"
 
-	# Installed before anything touches the network. It only acts once
-	# APPLY_PHASE is set, so --check-config and a run by the wrong user still
-	# exit without modifying any rule.
+	# on_exit only acts once APPLY_PHASE is set, so --check-config and a run by the
+	# wrong user still exit without modifying any rule.
 	trap on_exit EXIT
 
 	# Without --config both modes read the same fixed file, so --check-config
-	# reports on exactly what an apply would use. Nothing is searched for.
+	# reports on exactly what an apply would use.
 	[ -n "$CONFIG_FILE" ] || { [ -f "$PROD_CONFIG" ] && CONFIG_FILE="$PROD_CONFIG"; }
 
 	if [ "$check_only" = "1" ]; then
@@ -2163,10 +1807,8 @@ main() {
 
 	if [ "$print_only" = "1" ]; then
 		[ -z "$CONFIG_FILE" ] || [ -f "$CONFIG_FILE" ] || die "no such file: $CONFIG_FILE"
-		# The configuration goes through exactly the same validation as an apply,
-		# so a listing is never produced from a file that would be refused. Its
-		# progress lines go to stderr: the listing is meant to be read by whatever
-		# asked for it, and mixing the two would make it parse-hostile.
+		# Same validation as an apply, so a listing is never produced from a file that
+		# would be refused. Progress lines go to stderr so the listing stays parseable.
 		read_config >&2
 		print_allowlist
 		exit 0
@@ -2189,24 +1831,16 @@ main() {
 	require_root
 	require_commands
 
-	# From here on, any failure ends in the panic policy rather than in an open
-	# network - and that deliberately includes the configuration.
-	#
-	# The apply phase used to start after the configuration had been read and
-	# validated, on the reasoning that a config error should not disturb a
-	# container whose rules were already in place. That reasoning only holds on a
-	# re-apply. On the very first boot the "previous" policy is the default
-	# ACCEPT everything, so exiting early left the container wide open - the one
-	# outcome this script exists to prevent. A rejected configuration now closes
-	# the container instead. `--check-config` exists so that a typo is caught
-	# before the image is rebuilt.
+	# From here on, any failure ends in the panic policy, including a rejected
+	# configuration: on the very first boot the previous policy is ACCEPT everything,
+	# so exiting early would leave the container wide open.
 	APPLY_PHASE=1
 
 	assert_script_is_root_owned
 
-	# Only the fixed path is verified: --config is a development escape hatch
-	# that sudo already refuses, so requiring root ownership there would only
-	# get in the way of checking a file before it is installed.
+	# Only the fixed path is verified: --config is a development escape hatch that
+	# sudo already refuses, and requiring root ownership there would get in the way
+	# of checking a file before it is installed.
 	[ "$config_from_option" = "1" ] || assert_config_is_root_owned "$CONFIG_FILE"
 	[ -z "$CONFIG_FILE" ] || [ -f "$CONFIG_FILE" ] || die "no such file: $CONFIG_FILE"
 	read_config
@@ -2217,35 +1851,21 @@ main() {
 	detect_host_gateway
 	prepare_allowset
 
-	# Close first, build second: from this point on the container cannot reach
-	# anything but the Docker resolver, so no part of the rebuild depends on an
-	# open network and an abrupt kill can only leave a closed policy behind.
 	close_network
 	build_allowlist
 	resolve_host_targets
 	resolve_proxy_target
 	apply_rules
 
-	# l7 only: the final table is live now, so the proxy accept this dials
-	# exists. This is the layer's replacement for the anchor check
-	# build_allowlist runs for l3 before the table is even built.
 	if [ "$LAYER" = "l7" ]; then
 		verify_anchor_reachable
 	fi
 
-	# Only now, with the real table live, is api.github.com reachable - and only
-	# when the github bundle put it in the allowlist in the first place. Calling
-	# it unconditionally would warn that the meta API is unavailable on every run
-	# of a policy that deliberately left GitHub out, which trains the reader to
-	# ignore the one message that means the ranges really are missing.
+	# Only with the real table live is api.github.com reachable.
 	#
-	# l3 only: these ranges land in $SET_V4, and under l7 that set's only
-	# iptables reference is the allowCidrs match in the final table - adding
-	# GitHub's public ranges to it would open a direct, proxy-bypassing route
-	# to all of GitHub on every port, which is exactly what confining the
-	# final table to "proxy + DNS + loopback + allowCidrs + allowHostPorts"
-	# rules out. l7 already has GitHub's names in the proxy ACL, so the
-	# ranges buy it nothing.
+	# l3 only: under l7 these ranges would land in $SET_V4, and adding GitHub's
+	# public ranges there would open a direct, proxy-bypassing route to all of
+	# GitHub on every port. l7 already has GitHub's names in the proxy ACL.
 	if [ "$LAYER" != "l7" ] && profile_has_bundle github; then
 		add_github_meta_ranges
 	fi

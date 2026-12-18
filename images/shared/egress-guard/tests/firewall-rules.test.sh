@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 #
-# Rule application tests for init-project-firewall.sh.
-#
-# The script is run end to end against recording stubs for iptables, ipset, dig
+# Runs the script end to end against recording stubs for iptables, ipset, dig
 # and friends, so the generated filter tables and the command sequence can be
-# asserted without root and without touching the host's netfilter state. What
-# this covers is exactly what the config validator tests cannot: rule ordering,
-# policy handling, the atomic swap, audit mode and repeated runs.
+# asserted without root and without touching the host's netfilter state.
 #
 # SC2016: stub bodies are single quoted on purpose - they must reach the stub
 # file unexpanded and only run when the script under test invokes them.
@@ -31,9 +27,8 @@ ng() {
 	printf '  FAIL %s\n' "$1" >&2
 }
 
-# Skipped cases are counted and reported. A case that quietly disappears reads
-# as coverage that is not there - the same failure mode this suite has had
-# before (see docs/verification-record.md section 5).
+# Skipped cases are counted and reported: a case that quietly disappears reads
+# as coverage that is not there.
 skip() { # <label> <reason>
 	SKIP=$((SKIP + 1))
 	printf '  SKIP %s (%s)\n' "$1" "$2"
@@ -77,10 +72,6 @@ make_stub iptables 'exit 0'
 # does not understand, so the host's copy would hide an IPv6 prefix reaching it;
 # this one refuses the input instead, which is the behaviour the jq filter in
 # add_github_meta_ranges has to make impossible to trigger.
-#
-# Each input line is logged as `aggregate< <line>`. aggregate is an external
-# command on the far side of the validation boundary, so "what reached it" is
-# assertable in its own right and not only inferable from what came back.
 make_stub aggregate '
 buf=""
 while IFS= read -r line; do
@@ -94,19 +85,11 @@ done
 printf "%s" "$buf"
 exit 0'
 
-# Every IPv4 table is kept separately so the bootstrap, the final and the panic
-# table can each be asserted: filter-v4.<tag>.1, .2, ... with filter-v4.<tag>
-# holding the last one that was ACCEPTED.
-#
-# A rejected restore must not advance filter-v4.<tag>. netfilter applies a table
-# atomically or not at all, so after a failure the previously accepted table is
-# still the effective one. A stub that copied first and failed afterwards would
-# report the refused table as if it were live, and every "falls back to X"
-# assertion would pass without checking anything.
-#
-# The input is still read to completion (the writing end sees no SIGPIPE) and
-# still kept as filter-v4.<tag>.<n>, because the assertions that inspect what
-# the script generated need the refused table too.
+# Every IPv4 table is kept as filter-v4.<tag>.<n>; filter-v4.<tag> holds the last
+# one that was ACCEPTED. A rejected restore must not advance it: netfilter
+# applies a table atomically or not at all, and a stub that reported the refused
+# table as live would make every "falls back to X" assertion pass without
+# checking anything.
 make_stub iptables-restore '
 run="$(cat "$FW_STATE/run")"
 n=$(( $(cat "$FW_STATE/v4count" 2>/dev/null || echo 0) + 1 ))
@@ -177,9 +160,7 @@ case "$*" in
 esac
 exit 2'
 
-# A healthy network: name resolution works, the meta API answers, and the
-# unlisted host is unreachable. Reinstallable, because the failure scenarios
-# below replace these stubs.
+# Reinstallable, because the failure scenarios below replace these stubs.
 healthy_net_stubs() {
 	# Answers for anything except a pinned external-DNS probe, which must look
 	# like a blocked query.
@@ -336,11 +317,8 @@ assert_absent() { # <label> <haystack> <pattern>
 	fi
 }
 
-# Structural check on a generated iptables-restore table.
-#
-# This is what catches a rule that got split across several lines - the failure
-# mode that "$*" under IFS=$'\n\t' produces and that a grep for one expected
-# substring will happily miss.
+# Catches a rule split across several lines, which a grep for one expected
+# substring misses.
 assert_well_formed_table() { # <label> <table>
 	[ "$#" -eq 2 ] || {
 		ng "assert_well_formed_table got $# arguments, expected 2: ${1:-?}"
@@ -389,17 +367,10 @@ assert_before() { # <label> <haystack> <first> <second>
 
 # Identifies the panic table.
 #
-# The panic table has no rule of its own to grep for: it is defined by what it
-# leaves out, and every accept it does carry (the two loopback rules) is also in
-# the bootstrap and final tables. So a single assert_contains cannot tell "the
-# panic table is live" from "the run stopped one table earlier" - it can only be
-# told apart by the things no other table this script generates is without.
-#
-# This used to be done by looking for the sshd rule, which the panic table
-# carried and the bootstrap table did not. That marker is gone: sshd is opt-in
-# now, and the panic table applied before the configuration has been read cannot
-# have it at all. The properties below replace it and do not depend on any
-# configuration:
+# It has no rule of its own to grep for: it is defined by what it leaves out, and
+# every accept it carries (the two loopback rules) is also in the bootstrap and
+# final tables. It is told apart from "the run stopped one table earlier" only
+# by what the other tables carry:
 #
 #   - the bootstrap table pins DNS and keeps ESTABLISHED,RELATED; panic has
 #     neither, so a container in the panic table cannot even resolve a name
@@ -407,7 +378,7 @@ assert_before() { # <label> <haystack> <first> <second>
 #     REJECT; panic has none of them
 #
 # Anything the configuration can add to the panic table (the sshd rules) is
-# checked separately, so this stays usable for both cases.
+# checked separately.
 assert_is_panic_table() { # <label> <table>
 	[ "$#" -eq 2 ] || {
 		ng "assert_is_panic_table got $# arguments, expected 2: ${1:-?}"
@@ -454,9 +425,6 @@ SSHD_OUT_RULE='^-A OUTPUT -p tcp --sport [0-9][0-9]* '
 # --- enforce mode ------------------------------------------------------------
 
 echo "enforce mode"
-# The bundles are named because nothing is selected unless a configuration says
-# so. This run is the one that asserts the whole table, the GitHub meta path and
-# the ordering of the rebuild, so it wants a policy with something in it.
 run_firewall enforce '{"version":1,"profile":["anthropic","npm","github"],"allowDomains":["registry.example.com"],"allowCidrs":["203.0.113.0/24"],"allowHostPorts":[5432]}'
 
 RC="$(cat "$WORK/rc.enforce")"
@@ -499,30 +467,19 @@ assert_contains "the audit set is created but never destroyed" "$(cat "$LOG_ENFO
 assert_absent "the audit set survives across runs" "$(cat "$LOG_ENFORCE")" \
 	'^ipset destroy egress-audit-v4$'
 assert_contains "drops are logged" "$T4" 'fw-drop: '
-# A LOG rule with no match would log every packet on the chain and spend the
-# rate limit on ordinary traffic instead of on the drops it exists to record.
 assert_contains "the DNS drop log is scoped to udp/53" "$T4" \
 	'-A OUTPUT -p udp --dport 53 -m limit .* --log-prefix "fw-dns-drop: "'
 assert_contains "the DNS drop log is scoped to tcp/53" "$T4" \
 	'-A OUTPUT -p tcp --dport 53 -m limit .* --log-prefix "fw-dns-drop: "'
-# sshdPort is opt-in and this configuration does not ask for it, so no inbound
-# port may be opened - not port 22, not any other. An accepted inbound
-# connection also makes the replies on it ESTABLISHED, and the OUTPUT accept
-# above lets those out without consulting the allowlist, so an unasked-for
-# listening port would be a way out of the container as much as a way in.
+# sshdPort is opt-in: omitted, it must open no inbound port at all, not port 22
+# and not any other.
 assert_absent "no inbound port is opened when sshdPort is omitted" "$T4" "$SSHD_IN_RULE"
 assert_absent "no inbound reply channel is opened either" "$T4" "$SSHD_OUT_RULE"
 assert_contains "the configured host port is allowed" "$T4" '-A OUTPUT -d 172.17.0.1/32 -p tcp --dport 5432 -j ACCEPT'
-# Docker Desktop answers on an address that is not the default gateway, so the
-# gateway alone would leave a host-local database unreachable.
 assert_contains "host.docker.internal is allowed on the same port" "$T4" \
 	'-A OUTPUT -d 192.168.65.2/32 -p tcp --dport 5432 -j ACCEPT'
 assert_absent "the host network is not allowed wholesale" "$T4" '172.17.0.0/24'
 
-# The DNS DROPs sit in front of the allowlist, so an attempt to reach an
-# external nameserver never reaches the recorder at the bottom of the chain.
-# Without a recorder of its own, the clearest tunnelling signal there is would
-# leave no trace anywhere a container can read.
 assert_contains "external DNS attempts are recorded (udp)" "$T4" \
 	'^-A OUTPUT -p udp --dport 53 -j SET --add-set egress-audit-v4 dst --exist'
 assert_contains "external DNS attempts are recorded (tcp)" "$T4" \
@@ -540,10 +497,7 @@ assert_contains "IPv6 OUTPUT policy is DROP" "$T6" '^:OUTPUT DROP'
 assert_contains "IPv6 INPUT policy is DROP" "$T6" '^:INPUT DROP'
 assert_contains "IPv6 drops are logged" "$T6" 'fw-drop6: '
 assert_absent "IPv6 has no allowlist accept" "$T6" 'match-set'
-# Not left to the DROP policy. A silent drop makes an allowed host that also has
-# a AAAA record reachable only after a timeout, and how long that takes depends
-# on whether the client implements Happy Eyeballs. IPv4 refuses unlisted
-# destinations explicitly; IPv6 has to do the same.
+# Not left to the DROP policy (see emit_filter_v6).
 assert_contains "IPv6 egress is refused, not silently dropped" "$T6" \
 	'^-A OUTPUT -j REJECT --reject-with icmp6-adm-prohibited'
 assert_before "the IPv6 log precedes the reject" "$T6" \
@@ -551,8 +505,6 @@ assert_before "the IPv6 log precedes the reject" "$T6" \
 	'^-A OUTPUT -j REJECT'
 
 echo "close before build"
-# The bootstrap table is the first thing installed; nothing may touch the
-# network before it is in place.
 TB="$(v4_table_n enforce 1)"
 assert_well_formed_table "every rule in the bootstrap table is a single well-formed line" "$TB"
 assert_contains "the bootstrap table drops OUTPUT" "$TB" '^:OUTPUT DROP'
@@ -562,13 +514,8 @@ assert_contains "the bootstrap table allows the assigned resolver" "$TB" \
 	'-d 192.168.65.7/32 -p udp --dport 53 -j ACCEPT'
 assert_absent "the bootstrap table has no allowlist" "$TB" 'match-set'
 assert_absent "the bootstrap table does not open the host gateway" "$TB" '172.17.0.1'
-# The SET target depends on an optional kernel module. The final table has a
-# fallback for a rejected transaction; a rejected bootstrap is fatal, so it must
-# not carry the rule at all.
+# The SET target is optional-module dependent, and a rejected bootstrap is fatal.
 assert_absent "the bootstrap table has no recorder" "$TB" 'SET --add-set'
-# The bootstrap table is installed before the configuration has been read on the
-# failure paths, but on this one it is emitted after - either way an omitted
-# sshdPort has to leave it without an inbound port.
 assert_absent "the bootstrap table opens no inbound port when sshdPort is omitted" \
 	"$TB" "$SSHD_IN_RULE"
 
@@ -609,12 +556,6 @@ assert_contains "a valid meta range does reach aggregate" "$(cat "$LOG")" \
 	'^aggregate< 140\.82\.112\.0/20$'
 
 # --- the meta API is outside the validation boundary -------------------------
-#
-# The response arrives over TLS from GitHub, so the agent cannot write it, and
-# the set is additive - the worst case is fewer ranges, not wider ones. What is
-# still required is that the boundary hold: the jq filter selects an address
-# family, it does not decide what is a CIDR, so the check has to happen before
-# anything external is handed the value.
 
 echo "meta ranges are checked before aggregate is handed them"
 make_stub curl '
@@ -646,17 +587,12 @@ assert_absent "the private meta range is not allowed" "$META_LOG" \
 	'^ipset add -exist egress-allow-v4 10\.0\.0\.0/8$'
 assert_contains "the usable ranges are still allowed" "$META_LOG" \
 	'^ipset add -exist egress-allow-v4 140\.82\.112\.0/20$'
-# Two entries were dropped. A count that only says how many were allowed reads
-# as "that was all of them", which is the one thing it must not mean here.
 assert_contains "the dropped entries are reported" "$(cat "$WORK/out.metabounds")" \
 	'2 GitHub meta entries did not pass CIDR validation'
 
 echo "a meta response that cannot be read to the end says so"
 # A shape the presence check accepts but the extraction cannot process: jq dies
-# partway. Adding nothing is the correct outcome (the set is additive and the
-# GitHub hosts are already in it from DNS), but reporting it as an ordinary run
-# is not - as a process substitution the failure was invisible, and the run
-# announced the ranges it happened to get as though that were the whole list.
+# partway.
 make_stub curl '
 case "$*" in
 	*api.github.com/meta*)
@@ -750,8 +686,6 @@ assert_is_panic_table "a failed self verification falls back to the panic table"
 
 echo "recorder fallback"
 healthy_net_stubs
-# The SET target needs a kernel module that may be missing. When the table is
-# rejected the run must drop the recorder and carry on, not fail.
 FW_FAIL_RESTORE=2
 run_firewall recorderfallback '{"version":1}'
 unset FW_FAIL_RESTORE
@@ -771,8 +705,6 @@ assert_contains "the retried table is otherwise complete" \
 	"$(v4_table_n recorderfallback 3)" '^-A OUTPUT -j REJECT --reject-with icmp-admin-prohibited'
 
 echo "panic on a rejected filter table"
-# When even the table without the recorder is refused, the run must not leave
-# the bootstrap table in place as if it had succeeded.
 FW_FAIL_RESTORE=2,3
 run_firewall restorefail '{"version":1}'
 unset FW_FAIL_RESTORE
@@ -798,8 +730,6 @@ if [ "$(cat "$WORK/state/v4count")" = "4" ]; then
 else
 	ng "the panic table is a restore of its own (v4count=$(cat "$WORK/state/v4count"))"
 fi
-# And the panic table the run fell back to is the bare one: nothing asked for an
-# sshd port, so nothing opened one on the way down either.
 assert_absent "the panic table opens no inbound port when sshdPort is omitted" \
 	"$(v4_table restorefail)" "$SSHD_IN_RULE"
 assert_absent "the panic table opens no reply channel either" \
@@ -807,14 +737,9 @@ assert_absent "the panic table opens no reply channel either" \
 
 echo "a rejected panic table leaves the bootstrap table in place"
 # The panic restore can be refused too - it is piped into iptables-restore with
-# no check on the result. What matters for I2 is what remains: netfilter keeps
-# the last table it accepted, which here is the bootstrap table, and that one is
-# already closed except for DNS to the assigned resolver. The run must still
-# exit non-zero.
-#
-# This case is why the iptables-restore stub records only accepted tables. With
-# the copy done before the failure check, the refused panic table would show up
-# as the effective one and this assertion would read the opposite of the truth.
+# no check on the result. What remains is the last table netfilter accepted,
+# here the bootstrap table, which is already closed except for DNS to the
+# assigned resolver. The run must still exit non-zero.
 FW_FAIL_RESTORE=2,3,4
 run_firewall panicfail '{"version":1}'
 unset FW_FAIL_RESTORE
@@ -830,14 +755,10 @@ assert_contains "the effective table is still the bootstrap table" \
 # resolver be queried cannot be it.
 assert_contains "the refused panic table did not take effect" \
 	"$(v4_table panicfail)" '-d 192.168.65.7/32 -p udp --dport 53 -j ACCEPT'
-# Closed is the point, not merely "not the panic table".
 assert_contains "the bootstrap table still drops by default" \
 	"$(v4_table panicfail)" '^:OUTPUT DROP'
 
 echo "panic on a failed rebuild"
-# No resolver at all: the allowlist cannot be built, and the run must end closed
-# rather than leaving whatever policy happened to be in place.
-#
 # A bundle is named on purpose. The liveness check needs a domain to anchor on,
 # and a configuration that asks for none has nothing to fail against - that case
 # is covered separately, under "base profile bundles".
@@ -858,26 +779,20 @@ assert_contains "the panic table drops INPUT" "$TP" '^:INPUT DROP'
 assert_absent "the panic table keeps no outbound ESTABLISHED" "$TP" \
 	'^-A OUTPUT -m conntrack'
 assert_absent "the panic table has no allowlist" "$TP" 'match-set'
-# The panic table is the one place an inbound port would be hardest to notice,
-# because nothing in it is expected to be reachable. This configuration named no
-# sshdPort, so neither half of the sshd pair may be there.
 assert_absent "the panic table opens no inbound port when sshdPort is omitted" \
 	"$TP" "$SSHD_IN_RULE"
 assert_absent "the panic table opens no reply channel when sshdPort is omitted" \
 	"$TP" "$SSHD_OUT_RULE"
 assert_is_panic_table "the panic table is the one this run ended on" "$TP"
 assert_contains "the panic table is applied to IPv6 too" "$(v6_table panic)" '^:OUTPUT DROP'
-# Deliberately different from the final table: the panic tables drop silently on
-# both families. Fast failure is worth an explicit refusal in normal operation,
-# but the panic table is the state where the fewest assumptions should hold.
+# Unlike the final table, the panic tables drop silently on both families: the
+# panic table is the state where the fewest assumptions should hold.
 assert_absent "the IPv6 panic table has no reject rule" "$(v6_table panic)" 'REJECT'
 
 # --- probe selection ----------------------------------------------------------
 
 echo "self verification probes"
 healthy_net_stubs
-# Allowing the default egress probe host must not break verification: the check
-# has to fall through to a probe that really is outside the allowlist.
 run_firewall probeallowed '{"version":1,"profile":["anthropic"],"allowDomains":["example.com"]}'
 if [ "$(cat "$WORK/rc.probeallowed")" = "0" ]; then
 	ok "allowing the default egress probe still verifies"
@@ -893,10 +808,8 @@ assert_absent "the allowed probe host is not used" \
 # --- DNS rotation --------------------------------------------------------------
 
 echo "self verification under DNS rotation"
-# A large CDN hands out a different subset of its addresses on every query. If
-# verification compares one address picked at build time against one picked at
-# verify time, a perfectly correct policy fails at random - and a failed
-# verification takes the container down with it.
+# A large CDN hands out a different subset of its addresses on every query (see
+# any_in_allowset).
 run_firewall rotation '{"version":1,"profile":["anthropic"],"allowDomains":["rotate.example.com"]}'
 if [ "$(cat "$WORK/rc.rotation")" = "0" ]; then
 	ok "a rotating answer set still verifies"
@@ -911,8 +824,6 @@ assert_contains "the domain check passed on an overlapping address" \
 # --- host gateway --------------------------------------------------------------
 
 echo "host gateway detection"
-# No default route, but host.docker.internal resolves: allowHostPorts must still
-# reach the host rather than abort the run.
 FW_NO_GATEWAY=1
 run_firewall nogw '{"version":1,"allowHostPorts":[5432]}'
 unset FW_NO_GATEWAY
@@ -927,8 +838,6 @@ assert_contains "the fallback opens the resolved host address" "$(v4_table nogw)
 assert_contains "the fallback is reported" "$(cat "$WORK/out.nogw")" \
 	'falling back to host.docker.internal'
 
-# Neither route nor name: allowHostPorts cannot be honoured, and silently
-# dropping a requested allowance would be worse than failing.
 FW_NO_GATEWAY=1
 FW_NO_HOST_INTERNAL=1
 run_firewall nohost '{"version":1,"allowHostPorts":[5432]}'
@@ -944,10 +853,6 @@ assert_contains "the unresolvable host is reported" "$(cat "$WORK/out.nohost")" 
 # --- forbidden addresses from DNS -----------------------------------------------
 
 echo "forbidden addresses from DNS"
-# allowCidrs is checked against FORBIDDEN_CIDRS, but a DNS answer was not. An
-# allowed domain whose zone is attacker controlled could therefore answer
-# 169.254.169.254 and put the cloud metadata service into the allowlist - and
-# the agent picks the moment to re-apply, so it also picks the rebinding window.
 run_firewall dnsprivate '{"version":1,"profile":["anthropic"],"allowDomains":["private.example.com"]}'
 if [ "$(cat "$WORK/rc.dnsprivate")" = "0" ]; then
 	ok "a domain with mixed public and private answers exits 0"
@@ -966,8 +871,6 @@ assert_absent "the RFC1918 address is not allowed" \
 assert_contains "the rejected addresses are reported" "$(cat "$WORK/out.dnsprivate")" \
 	'which is in a forbidden range'
 
-# A domain that resolves to nothing but forbidden addresses is the same case as
-# one that does not resolve: warn and carry on, do not fail the run.
 run_firewall dnsallprivate '{"version":1,"profile":["anthropic"],"allowDomains":["allprivate.example.com"]}'
 if [ "$(cat "$WORK/rc.dnsallprivate")" = "0" ]; then
 	ok "a domain with only private answers does not fail the run"
@@ -979,17 +882,12 @@ assert_contains "the all-forbidden domain is reported" "$(cat "$WORK/out.dnsallp
 	'resolved only to forbidden addresses'
 assert_absent "nothing from the all-forbidden domain reaches the set" \
 	"$(cat "$WORK/log.dnsallprivate")" '^ipset add .* 169\.254\.169\.254$'
-# Self verification must not turn a warn-and-continue case into a panic: the
-# domain has no allowlistable address, so there is nothing to check.
 assert_contains "the all-forbidden domain is skipped by self verification" \
 	"$(cat "$WORK/out.dnsallprivate")" 'verify SKIP: none of the 1 firewall.json domains resolved'
 
 # --- host address sanity ---------------------------------------------------------
 
 echo "host address sanity"
-# host.docker.internal is the one name whose answer may be a private address, so
-# it cannot go through the check above. It still must not open a port on an
-# arbitrary internet host: a public answer means the name was intercepted.
 FW_HOST_INTERNAL_PUBLIC=1
 run_firewall hostpublic '{"version":1,"allowHostPorts":[5432]}'
 unset FW_HOST_INTERNAL_PUBLIC
@@ -1009,9 +907,7 @@ assert_contains "the refusal is reported" "$(cat "$WORK/out.hostpublic")" \
 # --- panic on a preflight failure -------------------------------------------------
 
 echo "panic on a preflight failure"
-# The apply phase starts before the configuration is read. On a first boot the
-# "previous" policy is ACCEPT everything, so exiting on a config error without
-# applying anything would leave the container wide open.
+# The apply phase starts before the configuration is read (see main).
 run_firewall badconfig '{"version":1,"allowCidrs":["0.0.0.0/0"]}'
 if [ "$(cat "$WORK/rc.badconfig")" != "0" ]; then
 	ok "a rejected configuration exits non-zero"
@@ -1027,8 +923,6 @@ assert_absent "the panic table after a config error has no allowlist" \
 assert_contains "IPv6 is closed too after a config error" \
 	"$(v6_table badconfig)" '^:OUTPUT DROP'
 
-# allowHostPorts that cannot be honoured is a failure inside the apply phase and
-# must end closed rather than with the bootstrap table still live.
 FW_NO_GATEWAY=1
 FW_NO_HOST_INTERNAL=1
 run_firewall nohostpanic '{"version":1,"allowHostPorts":[5432]}'
@@ -1038,16 +932,8 @@ assert_is_panic_table "an unresolvable host falls back to the panic table" \
 
 # --- sshdPort is opt-in ----------------------------------------------------------
 #
-# There is no built-in port any more. A configuration that says nothing gets no
-# inbound port in any table, which is asserted alongside each of those tables
-# above; what is left is the other half of the contract - a port that WAS asked
-# for has to appear in all three tables the container can end up in, because all
-# three are states it can be reached in and losing the port in any one of them
-# loses the way back into a container whose network is already closed.
-#
-# 4588 rather than 22 throughout. 22 was the old built-in default, so a rule
-# written against it could not tell "the configuration was honoured" from "the
-# default came back".
+# 4588 rather than 22 throughout, so a configuration that was honoured can be
+# told apart from a built-in default coming back.
 
 echo "sshdPort"
 healthy_net_stubs
@@ -1059,8 +945,6 @@ else
 	ng "a configuration that names an sshdPort exits 0 (got $(cat "$WORK/rc.sshdport"))"
 	sed 's/^/    /' "$WORK/out.sshdport" >&2
 fi
-# The bootstrap table counts: it is live for the whole rebuild, which is the
-# window in which a run that goes wrong is most likely to need a way in.
 assert_contains "the bootstrap table opens the configured port" \
 	"$(v4_table_n sshdport 1)" \
 	'^-A INPUT -p tcp --dport 4588 -m conntrack --ctstate NEW -j ACCEPT'
@@ -1072,10 +956,6 @@ assert_absent "the retired default port is not opened alongside it" \
 assert_well_formed_table "the table with an sshd rule is still well formed" \
 	"$(v4_table sshdport)"
 
-# The panic table is where the port matters most: the run has failed, everything
-# else is shut, and this is the only inbound path left. Reached here through a
-# failure inside the apply phase, which is after the configuration has been read
-# and therefore after there is a port to open at all.
 FW_NO_GATEWAY=1
 FW_NO_HOST_INTERNAL=1
 run_firewall sshdpanic '{"version":1,"sshdPort":4588,"allowHostPorts":[5432]}'
@@ -1088,21 +968,16 @@ fi
 assert_is_panic_table "that failure ends on the panic table" "$(v4_table sshdpanic)"
 assert_contains "the panic table opens the configured port" \
 	"$(v4_table sshdpanic)" '^-A INPUT -p tcp --dport 4588 -j ACCEPT'
-# Without this the port is open and unusable: the panic table keeps no outbound
-# ESTABLISHED at all, so the replies of the session would be dropped on the way
-# back out. It is scoped to that one source port precisely so that it does not
-# become the general outbound ESTABLISHED accept the panic table refuses to have.
+# Scoped to that one source port so that it does not become the general outbound
+# ESTABLISHED accept the panic table refuses to have.
 assert_contains "the panic table lets the replies of that session back out" \
 	"$(v4_table sshdpanic)" \
 	'^-A OUTPUT -p tcp --sport 4588 -m conntrack --ctstate ESTABLISHED -j ACCEPT'
 assert_absent "the panic table does not fall back to the retired default port" \
 	"$(v4_table sshdpanic)" 'port 22 '
 
-# The one case where naming a port does not produce an sshd rule, and it is
-# deliberate: this panic table is applied before read_config has run, so the
-# port in the file has not been read, let alone validated. Opening a port the
-# script has not yet agreed to would mean trusting a number straight out of an
-# unvalidated file.
+# This panic table is applied before read_config has run, so the port in the
+# file has not been validated and must not be opened.
 run_firewall sshdrejected '{"version":1,"sshdPort":4588,"allowCidrs":["0.0.0.0/0"]}'
 if [ "$(cat "$WORK/rc.sshdrejected")" != "0" ]; then
 	ok "a refused configuration that names an sshdPort exits non-zero"
@@ -1119,11 +994,6 @@ assert_absent "nor is the reply channel that would go with it" \
 # --- configuration source -------------------------------------------------------
 
 echo "configuration source"
-# The adversary in this threat model is the agent inside the container, and it
-# can re-apply the policy whenever it likes. A firewall.json under the workspace
-# is therefore source, not policy: if the apply path read it, an injected agent
-# could write {"mode":"audit"} and disable enforcement in two steps without ever
-# obtaining root.
 WS="$WORK/fakeworkspace"
 mkdir -p "$WS/.devcontainer"
 printf '%s' '{"version":1,"mode":"audit","allowDomains":["attacker.example"]}' \
@@ -1131,17 +1001,14 @@ printf '%s' '{"version":1,"mode":"audit","allowDomains":["attacker.example"]}' \
 
 # These cases can only run where /etc/egress-guard/firewall.json is absent.
 #
-# The apply path takes the installed policy the moment it exists, and the path
-# is fixed on purpose - there is no override to point it somewhere else for a
-# test run. So on a machine that has egress-guard installed, the workspace copy
-# is never reached no matter what the script does with the working directory,
-# and every assertion below would pass without testing anything. That was
+# The path is fixed, so where the file is installed the workspace copy is never
+# reached and every assertion below would pass without testing anything. That was
 # confirmed by mutation: a build patched to search ./.devcontainer/firewall.json
 # still passed all of them here.
 #
-# Rewriting the expectations to match the installed config does not help - it
-# turns the block green while leaving it just as blind. Skipping is the honest
-# option, and CI runs without the file, so the coverage is not lost there.
+# Skipping, not rewriting the expectations to match the installed config: that
+# would turn the block green while leaving it just as blind. CI runs without the
+# file, so the coverage is not lost there.
 PROD_CONFIG="/etc/egress-guard/firewall.json"
 prod_config_present=0
 [ -r "$PROD_CONFIG" ] && prod_config_present=1
@@ -1149,9 +1016,6 @@ skip_installed() { # <label>
 	skip "$1" "$PROD_CONFIG exists, so the workspace copy is unreachable either way"
 }
 
-# The repo copy is checked by naming it. There is no search: a script that went
-# looking would have to assume a workspace layout, and every location it agreed
-# to look in would be another place the agent could plant a policy.
 rc=0
 out="$(bash "$FIREWALL_SH" --check-config --config "$WS/.devcontainer/firewall.json" 2>&1)" || rc=$?
 if [ "$rc" -eq 0 ]; then
@@ -1162,8 +1026,6 @@ fi
 assert_contains "--check-config says which file it read" "$out" \
 	"reading $WS/.devcontainer/firewall.json"
 
-# Run from inside the workspace with no --config at all: still nothing found,
-# because there is no search to find it with.
 rc=0
 out="$(cd "$WS" && bash "$FIREWALL_SH" --check-config 2>&1)" || rc=$?
 # The exit code belongs to the installed policy when there is one, and this case
@@ -1179,9 +1041,6 @@ else
 	ng "--check-config without --config exits 0 (rc=$rc)"
 fi
 
-# With no configuration installed at all, the listing is the base profile and
-# nothing else - the same treatment read_config gives an absent file. Which,
-# since nothing is selected unless a configuration selects it, is empty.
 rc=0
 out="$(cd "$WS" && bash "$FIREWALL_SH" --print-allowlist 2>/dev/null)" || rc=$?
 if [ "$prod_config_present" -eq 1 ]; then
@@ -1207,8 +1066,6 @@ rc=0
 out="$(cd "$WS" && env "FW_LOG=$WORK/log.srcsplit" "FW_STATE=$FW_STATE" "PATH=$BIN:$PATH" \
 	bash "$FIREWALL_SH" --resolv-conf "$WORK/resolv.conf" 2>&1)" || rc=$?
 if [ "$prod_config_present" -eq 1 ]; then
-	# Same reasoning as above: with a policy installed, this run applies THAT
-	# policy, and whether it exits 0 says nothing about the workspace copy.
 	skip_installed "applying from a workspace with a firewall.json exits 0"
 elif [ "$rc" -eq 0 ]; then
 	ok "applying from a workspace with a firewall.json exits 0"
@@ -1239,8 +1096,6 @@ fi
 echo "resolver detection"
 healthy_net_stubs
 
-# User defined network: the Docker embedded resolver is present and should be
-# the one pinned.
 FW_RESOLV_CONF="$WORK/resolv.embedded.conf"
 run_firewall embedded '{"version":1}'
 if [ "$(cat "$WORK/rc.embedded")" = "0" ]; then
@@ -1254,12 +1109,10 @@ assert_contains "the embedded resolver is pinned" "$(v4_table embedded)" \
 assert_absent "the embedded resolver case does not warn about the network" \
 	"$(cat "$WORK/out.embedded")" 'not on a user defined Docker network'
 
-# Default bridge: the host resolver is pinned and the weaker setup is called out.
 FW_RESOLV_CONF="$WORK/resolv.conf"
 assert_contains "the default bridge case warns about the network" \
 	"$(cat "$WORK/out.enforce")" 'not on a user defined Docker network'
 
-# No usable resolver: fail closed rather than leave DNS open.
 FW_RESOLV_CONF="$WORK/resolv.v6only.conf"
 run_firewall v6only '{"version":1}'
 if [ "$(cat "$WORK/rc.v6only")" != "0" ]; then
@@ -1280,9 +1133,8 @@ fi
 assert_contains "the missing resolver case explains itself" \
 	"$(cat "$WORK/out.noresolver")" 'no nameserver found'
 
-# The apply phase now starts before the resolver check, so a missing resolver
-# closes the container instead of leaving whatever policy was there. On a first
-# boot that previous policy is ACCEPT everything.
+# A missing resolver closes the container too: the apply phase starts before the
+# resolver check (see main).
 assert_contains "a missing resolver falls back to the panic table" \
 	"$(v4_table noresolver)" '^:OUTPUT DROP'
 assert_absent "the panic table after a resolver failure has no allowlist" \
@@ -1293,8 +1145,6 @@ FW_RESOLV_CONF="$WORK/resolv.conf"
 # --- argument handling under sudo --------------------------------------------
 
 echo "options under sudo"
-# A sudoers Cmnd written without an argument list permits any arguments, so the
-# script has to refuse the development options itself rather than trust it.
 for opt in "--config /tmp/attacker.json" "--check-config"; do
 	rc=0
 	# shellcheck disable=SC2086 # the option string is split on purpose
@@ -1309,10 +1159,8 @@ done
 # --- script placement ----------------------------------------------------------
 
 echo "script placement under sudo"
-# The sudoers entry names a fixed path. If that entry pointed into node_modules,
-# the unprivileged user could rewrite the script and have it run as root. The
-# check replaces a manual `ls -l` after every rebuild, so it has to fire on the
-# real production path: sudo, no arguments.
+# The check replaces a manual `ls -l` after every rebuild, so it has to fire on
+# the real production path: sudo, no arguments.
 FW_STATE="$WORK/state"
 mkdir -p "$FW_STATE"
 printf '%s' placement >"$FW_STATE/run"
@@ -1329,7 +1177,6 @@ fi
 assert_contains "the refusal names the escalation path" "$out" \
 	'privilege escalation path'
 
-# Without sudo it is a development run from a checkout, which must keep working.
 run_firewall placementdev '{"version":1}'
 if [ "$(cat "$WORK/rc.placementdev")" = "0" ]; then
 	ok "the same script runs fine when not invoked through sudo"
@@ -1339,18 +1186,11 @@ else
 fi
 
 # --- base profile bundles -------------------------------------------------------
-#
-# `profile` selects named bundles, and selects nothing unless it says so. What
-# used to be safe to assume - api.anthropic.com is always allowed, GitHub is
-# always in the policy - is now derived from the configuration, and a
-# configuration that says nothing gets nothing.
 
 echo "base profile bundles"
 healthy_net_stubs
 
-# Every bundle at once. sentry.io and statsig.com are absent on purpose: they
-# were never shown to be required and now belong to no bundle, so the largest
-# base profile that can be asked for is these fifteen domains.
+# Every bundle at once: the largest base profile that can be asked for.
 ALL_BUNDLE_DOMAINS=(
 	api.anthropic.com platform.claude.com
 	downloads.claude.ai downloads.claude.com
@@ -1383,9 +1223,8 @@ for gone in sentry.io statsig.com console.anthropic.com api.openai.com; do
 	assert_absent "$gone is resolved by no bundle" "$(cat "$WORK/log.bundleall")" " A $gone\$"
 done
 
-# The new default, and the case every new user meets first: a configuration that
-# names no profile and no domain. It must not die - there is simply nothing to
-# anchor the liveness check on, which is a policy, not a failure.
+# A configuration that names no profile and no domain must not die: there is
+# nothing to anchor the liveness check on, which is a policy, not a failure.
 run_firewall bundleomitted '{"version":1}'
 if [ "$(cat "$WORK/rc.bundleomitted")" = "0" ]; then
 	ok "an omitted profile with no allowDomains exits 0"
@@ -1404,8 +1243,6 @@ assert_contains "an omitted profile still pins DNS" \
 assert_contains "the missing anchor is reported rather than fatal" \
 	"$(cat "$WORK/out.bundleomitted")" 'DNS liveness could not be checked'
 
-# "default" is gone. Every configuration written before this change says it, so
-# the message has to explain what to write instead rather than read as a typo.
 run_firewall bundledefault '{"version":1,"profile":"default"}'
 if [ "$(cat "$WORK/rc.bundledefault")" != "0" ]; then
 	ok '"default" is refused by the apply path too'
@@ -1416,13 +1253,10 @@ assert_contains '"default" is refused with its own message' \
 	"$(cat "$WORK/out.bundledefault")" 'no longer exists'
 assert_contains '"default" is refused with a worked example' \
 	"$(cat "$WORK/out.bundledefault")" 'anthropic.*npm.*github'
-# A configuration error inside the apply phase closes the container. On a first
-# boot the policy it would otherwise leave behind is ACCEPT everything.
+# A configuration error inside the apply phase closes the container (see main).
 assert_contains '"default" falls back to the panic table' \
 	"$(v4_table bundledefault)" '^:OUTPUT DROP'
 
-# A project that only needs the registry should not be carrying a model API and
-# five GitHub hosts in its policy just to get it.
 run_firewall bundlenpm '{"version":1,"profile":["npm"]}'
 if [ "$(cat "$WORK/rc.bundlenpm")" = "0" ]; then
 	ok "a single bundle profile exits 0"
@@ -1447,17 +1281,15 @@ assert_absent "no meta failure is reported for a deliberate skip" \
 assert_contains "the meta API is still fetched when github is selected" \
 	"$(cat "$WORK/log.bundleall")" 'api\.github\.com/meta'
 
-# The liveness check and the reachability check anchor on the first domain the
-# configuration actually asks for. Anchored on api.anthropic.com they would fail
-# on every correct policy that leaves the anthropic bundle out.
+# The liveness and reachability checks anchor on the first domain the
+# configuration asks for (see anchor_domain).
 assert_contains "self verification anchors on a domain of the selected bundle" \
 	"$(cat "$WORK/out.bundlenpm")" 'allowed host is reachable (registry.npmjs.org)'
 assert_absent "self verification does not reach for an unselected bundle's domain" \
 	"$(cat "$WORK/out.bundlenpm")" 'api.anthropic.com'
 
-# The update channel is a bundle of its own so that a project can allow the
-# service and pin its version, or take updates without the rest. Its position in
-# the canonical order decides the anchor when it is the only bundle selected.
+# The update channel's position in the canonical order decides the anchor when it
+# is the only bundle selected.
 run_firewall bundleupdates '{"version":1,"profile":["anthropic-updates"]}'
 if [ "$(cat "$WORK/rc.bundleupdates")" = "0" ]; then
 	ok "the update channel bundle on its own exits 0"
@@ -1474,8 +1306,6 @@ assert_contains "the update bundle anchors on its first domain" \
 assert_absent "the update bundle does not drag the service in with it" \
 	"$(cat "$WORK/log.bundleupdates")" ' A api\.anthropic\.com$'
 
-# And the other way round: allowing the service must not allow the updater, or
-# pinning a version would mean writing an exception to a bundle.
 run_firewall bundleanthropic '{"version":1,"profile":["anthropic"]}'
 assert_contains "the service bundle is resolved" "$(cat "$WORK/log.bundleanthropic")" \
 	' A api\.anthropic\.com$'
@@ -1484,9 +1314,6 @@ assert_absent "the service bundle does not carry the update channel" \
 assert_absent "the service bundle does not carry the .com update host" \
 	"$(cat "$WORK/log.bundleanthropic")" ' A downloads\.claude\.com$'
 
-# One vendor per bundle. A project that runs only one of the two agents should
-# be able to read that off its policy, and neither vendor may arrive as a side
-# effect of asking for the other.
 assert_absent "the anthropic bundle does not resolve another vendor's hosts" \
 	"$(cat "$WORK/log.bundleanthropic")" ' A auth\.openai\.com$'
 run_firewall bundleopenai '{"version":1,"profile":["openai"]}'
@@ -1502,12 +1329,8 @@ assert_contains "the host codex exec was measured to reach is resolved" \
 	"$(cat "$WORK/log.bundleopenai")" ' A chatgpt\.com$'
 assert_contains "the openai bundle anchors on its first domain" \
 	"$(cat "$WORK/out.bundleopenai")" 'allowed host is reachable (auth.openai.com)'
-# The API key path was never exercised, so api.openai.com has not been shown to
-# be needed and stays out until it has.
 assert_absent "the openai bundle does not include the unmeasured API host" \
 	"$(cat "$WORK/log.bundleopenai")" ' A api\.openai\.com$'
-# Observed in the same window, but a Cloudflare anycast address fronts many
-# zones - the match is not evidence of what was connected to.
 assert_absent "the openai bundle does not include the unexplained sandbox host" \
 	"$(cat "$WORK/log.bundleopenai")" 'oaiusercontent'
 assert_absent "the openai bundle does not resolve the anthropic hosts" \
@@ -1526,10 +1349,8 @@ assert_contains "the anchor falls back to allowDomains" "$(cat "$WORK/out.anchor
 assert_absent "an empty profile resolves no base domain" \
 	"$(cat "$WORK/log.anchorcfg")" ' A registry\.npmjs\.org$'
 
-# Nothing to resolve at all is a legitimate policy (CIDRs and host ports only).
-# There is then no way to tell a dead network from an empty allowlist, so the
-# checks are skipped and said to be skipped - not failed, and not silently
-# dropped either.
+# Nothing to resolve at all (CIDRs and host ports only) skips the checks and says
+# so, rather than failing them or dropping them silently.
 run_firewall anchornone '{"version":1,"profile":[],"allowCidrs":["203.0.113.0/24"]}'
 if [ "$(cat "$WORK/rc.anchornone")" = "0" ]; then
 	ok "a profile-less, domain-less policy exits 0"
@@ -1560,8 +1381,6 @@ fi
 assert_contains "an unresolvable domain is still reported by name" \
 	"$(cat "$WORK/out.l3unresolvable")" 'failed to resolve nowhere\.example\.net'
 
-# A dead network still fails closed, and the message names the domain that was
-# actually tried rather than one the policy never asked for.
 make_stub dig 'exit 9'
 make_stub curl 'exit 7'
 run_firewall anchordead '{"version":1,"profile":["npm"]}'
@@ -1582,10 +1401,8 @@ assert_is_panic_table "a dead network falls back to the panic table" \
 # --- --print-allowlist -----------------------------------------------------------
 
 echo "--print-allowlist"
-# The listing exists to be readable from inside a container whose egress is
-# already closed, by a user who is not root. That only holds if it resolves
-# nothing and fetches nothing - and the stub log is the only way to prove it
-# rather than assert it.
+# The stub log is the only way to prove that the listing resolves nothing and
+# fetches nothing.
 FW_STATE="$WORK/state"
 mkdir -p "$FW_STATE"
 printf '%s' printonly >"$FW_STATE/run"
@@ -1632,10 +1449,6 @@ assert_absent "the L7 listing does not claim meta ranges are added at apply time
 assert_contains "the L7 listing explains GitHub is reached through the proxy instead" "$outl7" 	'does not add GitHub meta API ranges'
 
 # --- realisation layer branching ----------------------------------------------
-#
-# Everything above this line ran under `"version":1`, which is l3 - so none of
-# it exercises the branch at all. That is deliberate: it is what proves the l3
-# path itself did not move.
 
 echo "layer branching"
 healthy_net_stubs
@@ -1692,9 +1505,8 @@ assert_before "the L7 allowCidrs/allowHostPorts accept precedes the proxy accept
 assert_before "the L7 proxy accept precedes the final REJECT" "$T7" \
 	'-A OUTPUT -d 172\.20\.0\.5/32 -p tcp --dport 3128 -j ACCEPT' '^-A OUTPUT -j REJECT'
 
-# DNS pinning is one of the things the ticket declares unchanged by layer;
-# these mirror the L3 assertions above (T4) rather than just being implied by
-# the ordering check.
+# DNS pinning is unchanged by layer; these mirror the l3 assertions above (T4)
+# rather than being implied by the ordering check.
 assert_contains "the L7 final table accepts the assigned resolver on udp/53" "$T7" \
 	'-d 192\.168\.65\.7/32 -p udp --dport 53 -j ACCEPT'
 assert_contains "the L7 final table accepts the assigned resolver on tcp/53" "$T7" \
@@ -1712,9 +1524,7 @@ assert_contains "allowCidrs still reaches the L7 final table" "$(cat "$LOG_L7")"
 	'^ipset add -exist egress-allow-v4-stg 198\.51\.100\.0/24$'
 assert_absent "the L7 audit set is never created" "$(cat "$LOG_L7")" \
 	'^ipset create -exist egress-audit-v4'
-# The names themselves are never asked for either - not just kept out of the
-# set - now that dev side resolution of a bundle or allowDomains name buys
-# l7 nothing.
+# The names themselves are never asked for either, not just kept out of the set.
 assert_absent "the L7 layer does not resolve the anthropic bundle's domain" \
 	"$(cat "$LOG_L7")" ' A api\.anthropic\.com$'
 assert_absent "the L7 layer does not resolve the npm bundle's domain" \
@@ -1755,8 +1565,6 @@ else
 	ng "the IPv6 table is identical across realisation layers"
 fi
 
-# Idempotency: same shape as the "idempotency" section above (run enforce
-# twice, compare), just against an l7 config instead of a version 1 one.
 run_firewall l7second '{"version":2,"layer":"l7","profile":["anthropic","npm"],"allowCidrs":["198.51.100.0/24"],"allowHostPorts":[5432]}'
 if [ "$(cat "$WORK/rc.l7second")" = "0" ]; then
 	ok "a second consecutive L7 run exits 0"
@@ -1833,9 +1641,6 @@ assert_contains "the skipped unlisted host check is reported as information unde
 	"$(cat "$WORK/out.l7nodns")" 'verify SKIP: unlisted host reachability (blocked by the proxy ACL under layer l7'
 
 # --- l7 anchor liveness failure through the proxy -----------------------------
-#
-# FW_PROXY_DENY makes the curl stub's -x branch stand in for the proxy ACL
-# refusing the CONNECT.
 echo "l7 anchor unreachable through the proxy"
 FW_PROXY_DENY=1
 run_firewall l7proxydeny '{"version":2,"layer":"l7","profile":["anthropic"]}'
@@ -1891,12 +1696,9 @@ else
 fi
 rm -f "$BIN/sleep"
 
-# The github bundle is the one thing that puts addresses into $SET_V4 without
-# the configuration author having written them down (allowCidrs is the
-# author's own choice; these are a side effect of selecting the bundle). If
-# they reached the live set under l7, the allowCidrs match in the final
-# table would let all of GitHub's ranges through on every port, bypassing
-# the proxy entirely.
+# Under l7 the github bundle's meta ranges must not reach the live set: the
+# allowCidrs match in the final table would then let all of GitHub through on
+# every port, bypassing the proxy.
 run_firewall l7github '{"version":2,"layer":"l7","profile":["github"]}'
 if [ "$(cat "$WORK/rc.l7github")" = "0" ]; then
 	ok "an L7 config with the github bundle exits 0"
@@ -1919,11 +1721,8 @@ assert_contains "the L3 layer still fetches the GitHub meta ranges" "$(cat "$WOR
 
 # --- leading dot domains -------------------------------------------------------
 #
-# The form l7 accepts for a whole zone: the domain and every subdomain, carried
-# by the proxy ACL. A resolver has no answer for the string itself, so the apply
-# path must not ask - and, since this ticket, a plain name is not asked for
-# either: dev side resolution of any allowDomains or bundle name buys l7
-# nothing any more, so a name that would not resolve produces no warning.
+# The form l7 accepts for a whole zone, carried by the proxy ACL. A resolver has
+# no answer for the string itself, so the apply path must not ask.
 
 echo "leading dot domains"
 run_firewall l7dot '{"version":2,"layer":"l7","profile":["anthropic"],"allowDomains":[".example.com","nowhere.example.net"]}'
@@ -1939,17 +1738,15 @@ assert_absent "a leading dot domain produces no resolution warning" \
 	"$(cat "$WORK/out.l7dot")" 'failed to resolve \.example\.com'
 assert_contains "a leading dot domain is reported as allowed" \
 	"$(cat "$WORK/out.l7dot")" '\.example\.com is allowed by the proxy ACL'
-# A plain name that would not resolve (healthy_net_stubs leaves
-# nowhere.example.net unanswered) is not even asked about under l7 any more,
-# so it produces no warning either.
+# A plain name that would not resolve is not asked about under l7 either, so it
+# produces no warning.
 assert_absent "an unresolvable plain domain produces no resolution warning under l7" \
 	"$(cat "$WORK/out.l7dot")" 'failed to resolve nowhere\.example\.net'
 assert_absent "an unresolvable plain domain is not resolved under l7" \
 	"$(cat "$WORK/log.l7dot")" ' A nowhere\.example\.net$'
 
-# Nothing but leading dot entries leaves no name to anchor the liveness check
-# on. That is a working policy, so it skips the check rather than panicking the
-# way an anchor that failed to resolve does.
+# Nothing but leading dot entries leaves no name to anchor on: the check is
+# skipped, not panicked.
 run_firewall l7dotonly '{"version":2,"layer":"l7","profile":[],"allowDomains":[".example.com"]}'
 if [ "$(cat "$WORK/rc.l7dotonly")" = "0" ]; then
 	ok "a policy of nothing but leading dot domains exits 0"
@@ -1983,8 +1780,6 @@ if [ "$acl" = "$acl_expected" ]; then
 else
 	ng "the proxy ACL is unchanged by the leading dot form (got: $(printf '%s' "$acl" | tr '\n' ' '))"
 fi
-
-# --- result ------------------------------------------------------------------
 
 if [ "$SKIP" -gt 0 ]; then
 	printf '\n%s passed, %s failed, %s skipped\n' "$PASS" "$FAIL" "$SKIP"
