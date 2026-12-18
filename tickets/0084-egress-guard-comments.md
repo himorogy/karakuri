@@ -12,6 +12,7 @@ targets:
   - images/egress-proxy/squid.conf
   - images/egress-proxy/bin/egress-proxy-bake
   - images/egress-proxy/tests/bake.test.sh
+  - images/shared/egress-guard/README.md
 bundle:
   - 0083-egress-guard-archive
   - 0084-egress-guard-comments
@@ -28,7 +29,8 @@ verify:
 家族は 0083（`docs/archive/egress-guard-*.md` 6 本の削除と、それを指す文書側の参照の付け替え）→ 0084（この枚。`images/shared/egress-guard/` と `images/egress-proxy/` のコード内コメントの整理）。
 0083 が egress-guard の README の節を整えてから着手し、コメントを畳むときはその README の節を指す。
 
-対象は targets の 9 ファイルのコード内コメント。
+対象は targets のうち README を除く 9 ファイルのコード内コメント。
+README は下の「README の壊れたアンカー」の 2 箇所だけを直す。
 `images/shared/egress-guard/templates/*.json` はコメントを持たないので対象外。
 `images/egress-proxy/CHANGELOG.md` は履歴なので対象外。
 着手前の計測は、`images/shared/egress-guard/` の scripts がコメント 126 ブロック・約 720 行、tests が 199 ブロック・約 780 行、`images/egress-proxy/` が 28 ブロック・約 155 行。
@@ -36,7 +38,7 @@ verify:
 件数の目標は置かない。
 
 **コメントだけを変える。** コードの行・設定値・`echo` などの出力文字列は変えない。
-例外は下の「archive と旧パスへの参照」に挙げた `verify-l7.sh:525` の `echo` の 1 行だけである。
+例外は下の「archive と旧パスへの参照」に挙げた `verify-l7.sh:525` の `echo` の 1 行だけである（README のリンクはコードではない）。
 
 ### 判定の門
 
@@ -174,6 +176,13 @@ PR 本文に 1 件 1 行で挙げ、着地後に起票するかを人間が決�
 - `tests/firewall-rules.test.sh:36`、`tests/verify-l7.sh:9`「docs/verification-record.md 5 節」（旧パス。しかも 5 節にこの文は無い。要点は「消えた SKIP は、あったことにされたカバレッジになる」）
 - `images/egress-proxy/Dockerfile:6`「docs/archive/egress-guard-design.md §2.23」（squid の据え方の経緯。`squid.conf` のコメントを指せば足りる）
 
+### README の壊れたアンカー
+
+egress-guard の README の `:251` と `:549` が `[なぜこの置き方なのか](#なぜこの置き方なのか)` へリンクしているが、README にその見出しは無い。
+指していた説明（repo 内の `.devcontainer/firewall.json` がソースで `/etc/egress-guard/firewall.json` が実効設定という分離）は「セットアップ」の冒頭の段落（`:99`）にある。
+2 箇所のリンク先を `#セットアップ` に直し、リンクの文言もその節を指すものにする（裁可の場で人間が指示した）。
+README の編集はこの 2 箇所だけである。起草の場で README の内部リンクを全部見て、壊れているのはこの 1 種だけだった。
+
 ### strict 走査
 
 `images/egress-proxy/bin/` は `images/runtime-base/tests/shipped-symbols.test.sh` の lenient 走査に入る（`pnpm test` が走らせる）。
@@ -184,9 +193,8 @@ PR 本文に 1 件 1 行で挙げ、着地後に起票するかを人間が決�
 ### やらないこと
 
 - コードの変更。設定値・出力文字列も変えない（例外は上の `verify-l7.sh:525` の 1 行）
-- egress-guard の README・`images/egress-proxy/README.md`・`docs/agent-brief.md` の編集。畳み先として指すだけで、節が足りなくても書き足さない。README の付け替えは 0083 の領分
+- egress-guard の README・`images/egress-proxy/README.md`・`docs/agent-brief.md` の編集。畳み先として指すだけで、節が足りなくても書き足さない。README の付け替えは 0083 の領分（例外は上の「README の壊れたアンカー」の 2 箇所）
 - `images/egress-proxy/CHANGELOG.md` の旧パス
-- egress-guard の README の `:251`・`:549` が指す `#なぜこの置き方なのか` が、該当する見出しの無い壊れたアンカーである件（README の編集なので触らない）
 - 説明コメントが欠けている箇所への追記。この枚は既存コメントの剪定だけを扱う
 - 上の「コードを直す対象」と、保留に挙げた仮定の実測
 - 検査の深さ: 残すと判定した外部事実の説明（各ツールの挙動）を実機で測り直すことはしない。周辺のコードと台帳と参照先に当てて真偽を見るところまでとする
