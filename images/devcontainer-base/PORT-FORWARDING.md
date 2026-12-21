@@ -10,7 +10,7 @@
 
 `devcontainer.json` は `features`・`postCreateCommand`・`postStartCommand` を持ち、`waitFor` を `postStartCommand` に置いています。`docker compose` を直接叩くとこの 3 つがどれも走らないため、**egress-guard が適用されないコンテナ**ができます。環境変数が一部届かないという程度の話ではありません。
 
-環境変数の届き方もこの前提に乗っています。sshd はセッションの環境を自分の environ から引き継がないため、`docker exec` が sshd へ渡した値は、それがイメージの `ENV` であれ compose の `environment:` であれ SSH セッションには届きません（実測は `docs/archive/runtime-base-verification-record.md`）。届くのは PAM（pam_env）が `/etc/environment` から読んだものだけです。devcontainer ツールはコンテナ作成時にコンテナの env 全量を `/etc/environment` へ写す（`patchEtcEnvironment`）ので、**この前提を守る限り、イメージの `ENV` も compose の `environment:` も等しく SSH セッションへ届きます。**
+環境変数の届き方もこの前提に乗っています。sshd はセッションの環境を自分の environ から引き継がないため、`docker exec` が sshd へ渡した値は、それがイメージの `ENV` であれ compose の `environment:` であれ SSH セッションには届きません。届くのは PAM（pam_env）が `/etc/environment` から読んだものだけです。devcontainer ツールはコンテナ作成時にコンテナの env 全量を `/etc/environment` へ写す（`patchEtcEnvironment`）ので、**この前提を守る限り、イメージの `ENV` も compose の `environment:` も等しく SSH セッションへ届きます。**
 
 写し込みは作成時 1 回だけで、マーカー（`/var/devcontainer/.patchEtcEnvironmentMarker`）が二重実行を防ぎます。`/var` は tmpfs ではないためマーカーはコンテナの停止・起動をまたいで残り、`/etc/environment` が起動のたびに伸びることはありません（2026-09-03 に実測）。
 

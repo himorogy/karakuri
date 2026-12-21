@@ -11,8 +11,13 @@ ghcr.io/himorogy/runtime-base:3
 チェーン面積が構造的に dev を超えないことが保証される。共通の第三のベースを両者が継承する
 構成ではこの性質は得られない。
 
-本 README は収録物と運用手順を扱う。設計の全体像・脅威モデル・判断根拠は
-[`docs/archive/prod-secret-isolation-design.md`](../../docs/archive/prod-secret-isolation-design.md) にある。
+本 README は収録物と運用手順を扱う。
+
+脅威モデルは次のとおり。
+dev container には LLM エージェントが常駐するので信頼しない。
+prod container の実行環境は、人間が明示的に起動しエージェントを含まないので信頼する。ただしそこで実行するコードそのものは信頼しない。
+この分離は、dev container が Docker socket を持たないことを前提にしている。前提が崩れると分離全体が無効になるので、維持が必須である（[恒常チェック](#恒常チェック)）。
+受容している最大の残余リスクは、dev が書いたコードを prod が実行することである。これは正規の経路であり、この設計が守るのは秘匿情報の経路であって、コードの中身ではない。
 個々の判断の根拠は、それが効いている場所（entrypoint のコメント、
 `host-tools/compose.prod.yaml` のコメント）にも書いてある。
 
@@ -222,9 +227,8 @@ helper を書き込み、統合ターミナルの environ へ `GIT_ASKPASS` を�
 **どう動くか。** plain な `git` の `clone` / `fetch` / `push` は shim を通らない。github.com への
 認証は、イメージ自前の credential helper `/usr/local/bin/git-credential-gh-token` が
 `/run/secrets/GH_TOKEN` を読む経路に固定してある。トークンが無ければ helper が `quit=1` を返し、
-git は他の経路へ落ちずにその場で失敗する。なぜ helper でなければ打ち消せないか、スロットの構成、
-実測のログは [`Dockerfile`](./Dockerfile) の `ENV GIT_CONFIG_COUNT` の直上と、
-[`docs/archive/runtime-base-verification-record.md`](../../docs/archive/runtime-base-verification-record.md) の 0.14 にある。
+git は他の経路へ落ちずにその場で失敗する。なぜ helper でなければ打ち消せないか、スロットの構成は
+[`Dockerfile`](./Dockerfile) の `ENV GIT_CONFIG_COUNT` の直上にある。
 
 **保証。** [`docs/guarantees.md`](../../docs/guarantees.md) の `git-credential.test.sh` の節
 （helper の固定、連鎖の停止、打ち消しが github.com に限られること）と、`entrypoint.test.sh` の節
@@ -675,9 +679,9 @@ pnpm lint:sh    # shellcheck
 pnpm test       # shim / entrypoint / prod-run の挙動
 ```
 
-docker が要る項目（compose の実挙動、`read_only` 下の pnpm 完走、keychain ACL ごとの挙動、
-core dump の抑止）は実機で確認する。結果は
-[runtime-base-verification-record.md](../../docs/archive/runtime-base-verification-record.md) に記録する。
+docker が要る項目（compose の実挙動、`read_only` 下の pnpm 完走、core dump の抑止）は
+`runtime-base-verify` ワークフロー（[`tests/verify-docker.sh`](./tests/verify-docker.sh)）が走らせ、
+結果はその実行ログに残る。keychain ACL ごとの挙動はホスト側の話なので、実機で確かめる。
 
 ### 恒常チェック
 

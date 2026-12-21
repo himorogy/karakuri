@@ -147,7 +147,7 @@ check_var_shim() {
 	rm -rf "$t"
 
 	# 5. secret ファイルが存在・非空だが読めない (mode 000) -> 空値注入で
-	#    はなく非ゼロ終了する (regression: rev.4 §4.3)。`exec env
+	#    はなく非ゼロ終了する (regression)。`exec env
 	#    VAR="$(cat "$f")" ...` の形だと cat の失敗が set -e に捕捉されず、
 	#    空値が注入されたまま実体が呼ばれてしまう。root で走ると chmod 000
 	#    でも読めてしまい検証にならないため skip する。
@@ -327,7 +327,7 @@ fi
 rm -rf "$t"
 
 # 9. secret ファイルが存在・非空だが読めない (mode 000) -> 空値注入では
-#    なく非ゼロ終了する (regression: rev.4 §4.3)。`export "NAME=$(cat
+#    なく非ゼロ終了する (regression)。`export "NAME=$(cat
 #    "$f")"` の形だと cat の失敗が set -e に捕捉されない。root で走ると
 #    chmod 000 でも読めてしまい検証にならないため skip する。
 if [ "$IS_ROOT" -eq 1 ]; then
@@ -386,8 +386,8 @@ if [ "$rc" -eq 0 ] &&
 else
 	ng "dotenvx: prod 鍵注入済み + run + --strict 無し -> 警告が出る (rc=$rc err=$err)"
 fi
-# 警告文は設計書を読める人以外にも意味が通る必要がある。設計書内でしか通じ
-# ない記号 (I6 / R12 / D15 / §4.3 のような) を混ぜないことの回帰確認。
+# 警告文は、このリポジトリの外の読者にも意味が通る必要がある。外では参照先が
+# 無い記号 (I6 / R12 / D15 / §4.3 のような) を混ぜないことの回帰確認。
 if ! printf '%s\n' "$err" | grep -qE '§|\b[A-Z][0-9]+\b'; then
 	ok "dotenvx: 警告文に設計書内でしか通じない記号が出ない"
 else

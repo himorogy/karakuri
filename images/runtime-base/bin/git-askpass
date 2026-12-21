@@ -11,13 +11,12 @@
 # 場合だけである。github.com は自前の helper が先に確定するので、ここへは来ない
 # (固定の仕組みは images/runtime-base/Dockerfile の ENV GIT_CONFIG_COUNT の
 # 直上)。逆にその固定が外れると、以下の「トークンが無ければ非ゼロ終了」も
-# 発火しなくなる (docs/prod-secret-isolation-design.md §4.6)。
+# 発火しなくなる。
 #
 # GH_TOKEN が /run/secrets に無いことをここでは許容する。public リポジトリ
 # の fetch はトークンなしでも動くべきで、entrypoint 側で GH_TOKEN の存在を
 # 必須にはしていない。認証が実際に必要な private リポジトリでトークンが
-# 無ければ、ここで非ゼロ終了して認証失敗を顕在化させる
-# (docs/prod-secret-isolation-design.md §4.6)。
+# 無ければ、ここで非ゼロ終了して認証失敗を顕在化させる。
 set -eu
 f=/run/secrets/GH_TOKEN
 case "$1" in
