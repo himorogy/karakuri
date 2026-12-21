@@ -269,6 +269,7 @@ declare -a HOST_TARGETS=()
 # The resolved address of PROXY_HOST. Empty when the layer is l3, or when l7
 # resolution has not run yet.
 PROXY_TARGET=""
+ANCHOR_RESOLVED=0
 
 # --- fail closed -------------------------------------------------------------
 
@@ -996,41 +997,18 @@ add_github_meta_ranges() {
 
 # Runs under the bootstrap policy, which permits only the assigned resolvers.
 # Under l7 no name is resolved here; only allowCidrs are added.
+# Sets ANCHOR_RESOLVED to 1 when the anchor domain was among those resolved.
 build_allowlist() {
-	local domain anchor resolved_anchor=0
+	local domain anchor
 	anchor="$(anchor_domain)"
+	ANCHOR_RESOLVED=0
 
-	for domain in "${PROFILE_DOMAINS[@]:-}"; do
+	for domain in "${PROFILE_DOMAINS[@]:-}" "${CFG_DOMAINS[@]:-}"; do
 		[ -n "$domain" ] || continue
 		if add_domain "$domain"; then
-			[ "$domain" = "$anchor" ] && resolved_anchor=1
+			[ "$domain" = "$anchor" ] && ANCHOR_RESOLVED=1
 		fi
 	done
-
-	for domain in "${CFG_DOMAINS[@]:-}"; do
-		[ -n "$domain" ] || continue
-		if add_domain "$domain"; then
-			[ "$domain" = "$anchor" ] && resolved_anchor=1
-		fi
-	done
-
-	# Checked after both lists rather than after the base profile, because with
-	# no bundle selected the anchor comes from allowDomains and does not exist
-	# yet at the earlier point. Under l7 nothing is resolved here, and liveness is
-	# shown by verify_anchor_reachable through the proxy instead.
-	if [ "$LAYER" != "l7" ]; then
-		if [ -n "$anchor" ]; then
-			[ "$resolved_anchor" = "1" ] ||
-				die "the anchor domain did not resolve ($anchor); the container has no working network"
-		else
-			# A policy of nothing but CIDRs, host ports and leading dot entries has no
-			# name to resolve, so there is no way to tell a dead network from an empty
-			# allowlist. Saying so is better than inventing a domain to probe.
-			warn "no domain to anchor on, so DNS liveness could not be checked"
-		fi
-	elif [ -z "$anchor" ]; then
-		warn "no domain to anchor on, so DNS liveness could not be checked"
-	fi
 
 	local cidr
 	for cidr in "${CFG_CIDRS[@]:-}"; do
@@ -1038,6 +1016,23 @@ build_allowlist() {
 		allowset_add "$cidr"
 		info "allowed $cidr"
 	done
+}
+
+# l3's anchor liveness check (l7 has verify_anchor_reachable), plus the
+# no-anchor warning for both layers. Run after build_allowlist has seen both
+# domain lists, because with no bundle selected the anchor comes from
+# allowDomains.
+check_anchor_resolved() {
+	local anchor
+	anchor="$(anchor_domain)"
+	if [ -z "$anchor" ]; then
+		# A policy of nothing but CIDRs, host ports and leading dot entries has no
+		# name to resolve, so there is no way to tell a dead network from an empty
+		# allowlist. Saying so is better than inventing a domain to probe.
+		warn "no domain to anchor on, so DNS liveness could not be checked"
+	elif [ "$LAYER" != "l7" ] && [ "$ANCHOR_RESOLVED" != "1" ]; then
+		die "the anchor domain did not resolve ($anchor); the container has no working network"
+	fi
 }
 
 # --- rule application --------------------------------------------------------
@@ -1326,8 +1321,8 @@ resolve_proxy_target() {
 		die "layer l7 requires the $PROXY_HOST sidecar to be reachable, and it could not be resolved"
 }
 
-# L7's replacement for the anchor liveness check build_allowlist performs under
-# l3: under l7 nothing is resolved and the final table accepts only the proxy,
+# L7's replacement for the anchor liveness check check_anchor_resolved performs
+# under l3: under l7 nothing is resolved and the final table accepts only the proxy,
 # so a CONNECT tunnel through it is the only way left to show the anchor is
 # alive. Runs after apply_rules, because the proxy accept it dials does not
 # exist before then.
@@ -1853,6 +1848,7 @@ main() {
 
 	close_network
 	build_allowlist
+	check_anchor_resolved
 	resolve_host_targets
 	resolve_proxy_target
 	apply_rules
