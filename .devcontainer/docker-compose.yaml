@@ -77,13 +77,13 @@ services:
 
   # FROM は digest pin。このリポジトリは egress-proxy イメージの配布元自身
   # であり、浮動タグは使わない（dev の Dockerfile の pin コメントと同じ規律）。
-  # 1.1.0 を選ぶ理由は、access log の logformat 拡充を含む最初の版であること。
+  # 2.0.0 を選ぶ理由は、土台が trixie（squid 6.13）の版で、`pnpm verify:l7` で検収するため。
   # 動くことの確認は `pnpm verify:l7` を含む検収の rebuild が実証とする。
   egress-proxy:
     build:
       context: .
       dockerfile_inline: |
-        FROM ghcr.io/himorogy/egress-proxy:1.1.0@sha256:3a016bea1909d1288439925db6c825488acfe8f5cfe0c072874363ca711f182c
+        FROM ghcr.io/himorogy/egress-proxy:2.0.0@sha256:bdff8219436c2866fbc8069f291a58d1af338bd424fd2830ed9b56198f8393b0
         COPY firewall.json /firewall.json
         RUN egress-proxy-bake /firewall.json
 
