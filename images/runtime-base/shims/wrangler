@@ -4,8 +4,7 @@
 # CLOUDFLARE_API_TOKEN を常時環境変数として保持せず、実行のたびに
 # /run/secrets/CLOUDFLARE_API_TOKEN の有無を見て注入するかどうかを決める
 # 薄いラッパー。意味論は三値 (存在→注入 / 空→エラー / 不在→素通し) で、
-# prod / dev のどちらでも同じに振る舞う。環境の判別はしない
-# (docs/prod-secret-isolation-design.md §4.3)。
+# prod / dev のどちらでも同じに振る舞う。環境の判別はしない。
 #
 # env -u NODE_OPTIONS は両分岐に付ける。Node の diagnostic report は
 # environmentVariables を含むため、NODE_OPTIONS 経由で意図せず有効化される
@@ -26,7 +25,6 @@ set -eu
 #               動き、ローカル版が無ければ PATH の次 = 遮蔽 shim 経由で
 #               /opt/tools/bin の実体に落ちる (名前が _wrangler → wrangler と
 #               一度だけ変わるので無限再帰にはならない)。
-#               (docs/prod-secret-isolation-design.md §4.3 / D31)
 case "${0##*/}" in
 _*) real=wrangler ;;
 *) real=/opt/tools/bin/wrangler ;;
@@ -41,7 +39,7 @@ if [ -e "$f" ]; then
   # 非空だが読めない (例: mode 000)」が空値の注入として素通りしてしまう
   # — この設計が排除したい「秘密の欠落が沈黙した成功になる」形そのもの。
   # v=$(cat "$f") || exit 1 と独立した文で読み、非空を再検査してから
-  # exec する (docs/prod-secret-isolation-design.md §4.3)。
+  # exec する。
   v=$(cat "$f") || exit 1
   [ -n "$v" ] || { echo "empty secret: $f" >&2; exit 1; }
   exec env -u NODE_OPTIONS \

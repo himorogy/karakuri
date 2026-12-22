@@ -102,13 +102,13 @@ fi
 
 # --- フェイク pnpm ---------------------------------------------------------------
 #
-# entrypoint は rev.9 から pnpm を起動しない (store-dir は
+# entrypoint は pnpm を起動しない (store-dir は
 # $HOME/.config/pnpm/config.yaml への直書き。pnpm を cwd=/src で起動すると
 # packageManager による self-switch を踏むため。bin/prod-entrypoint.sh の
 # コメント参照)。このフェイクは「本当に一度も起動していない」ことを検証する
 # tripwire として置く — 呼ばれたら引数が FAKE_PNPM_ARGV_FILE に残り、
 # テスト 14 が検出する。
-# (歴史的経緯: rev.5〜rev.9 途中までは entrypoint が `pnpm config set` を
+# (歴史的経緯: 以前は entrypoint が `pnpm config set` を
 # 呼んでおり、フェイク無しで走らせた結果、実ユーザーの pnpm グローバル設定が
 # 消えた tmpdir を指したまま残留する事故を踏んだ。実 pnpm を素通りさせない
 # 建付けはその名残でもある。)
@@ -183,7 +183,7 @@ for bad_key_line in '../etc/passwd=x' 'A/B=x' '1FOO=x' 'FOO-BAR=x'; do
 	rm -rf "$t"
 done
 
-# --- 4b. パース失敗メッセージに入力行が出ない (regression: rev.4 §4.6) ----------
+# --- 4b. パース失敗メッセージに入力行が出ない (regression: 入力行を反射しない) ----------
 #     '=' を含まない目印文字列だけの行を与え、stderr にその文字列そのものが
 #     現れないことを確認する。broker の出力が壊れて secret 本体がそのまま
 #     この行に来た場合でも、値を stderr へ反射しないことを保証する。
@@ -199,7 +199,7 @@ else
 fi
 rm -rf "$t"
 
-# --- 4c. 不正な鍵名のメッセージに鍵名が出ない (regression: rev.4 §4.6) ----------
+# --- 4c. 不正な鍵名のメッセージに鍵名が出ない (regression: 鍵名を反射しない) ----------
 #     不正な鍵名 (数字始まり) に目印文字列を含めて与え、stderr にその
 #     文字列が現れないことを確認する。
 t="$(mktemp -d)"
@@ -399,7 +399,7 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	rm -rf "$t"
 
 	# 12. named volume 再利用時に tracked file の改変が復元される
-	#     (regression: rev.4 §4.6 / §10)。一度 entrypoint を走らせた後、
+	#     (regression)。一度 entrypoint を走らせた後、
 	#     /src 内の tracked file を書き換え、同じ GIT_REF で再実行し、
 	#     内容が ref のものへ戻っていることを確認する。`checkout --detach`
 	#     単体では HEAD が既に同じ commit を指していると working tree を
@@ -429,7 +429,7 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	#     メッセージで落ちていた。fetch 直後に `rev-parse --verify` で
 	#     解決可能性を検証し、"does not resolve" という明示的なメッセージ
 	#     で落ちるようにした。
-	#     40 桁 hex 形式 (rev.6 / D21 の書式検査を通過する値) だが repo に
+	#     40 桁 hex 形式 (完全な sha の書式検査を通過する値) だが repo に
 	#     存在しない sha を使う。書式検査 (下の 15〜18) とは別の経路
 	#     (rev-parse --verify の解決失敗) を切り分けて検証するため。
 	t="$(mktemp -d)"
@@ -447,7 +447,7 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	rm -rf "$t"
 
 	# 14. entrypoint が pnpm の store を /src (node_modules と同一の
-	#     tmpfs) へ向けている (regression: rev.5 / D19)。rev.9 からは
+	#     tmpfs) へ向けている (regression: store を /src へ向ける)。
 	#     pnpm を起動せず $HOME/.config/pnpm/config.yaml へ直書きする
 	#     (self-switch 対策) ため、ファイル内容を検証し、あわせて pnpm が
 	#     一度も呼ばれないこと (フェイク pnpm が tripwire) を確認する。
@@ -489,7 +489,8 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	# 実際に解決できる非 sha ref を使う必要がある。
 
 	# 15. 40 桁 hex でない GIT_REF は既定で非ゼロ終了し、
-	#     PROD_ALLOW_MUTABLE_REF に言及したメッセージが出る (rev.6 / D21)。
+	#     PROD_ALLOW_MUTABLE_REF に言及したメッセージが出る
+	#     (完全な 40 桁の sha を強制し、PROD_ALLOW_MUTABLE_REF=1 でだけ緩める)。
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	out="$(printf 'FOO=bar\n' |
@@ -500,7 +501,7 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	else
 		ng "40 桁 hex でない GIT_REF -> 既定で非ゼロ終了 (PROD_ALLOW_MUTABLE_REF に言及) (rc=$rc out=$out)"
 	fi
-	# この検査は fetch 後・checkout 前に置く設計 (設計書 §4.6) なので、
+	# この検査は fetch 後・checkout 前に置く設計なので、
 	# 拒否された時点で /src/.git 自体は既に (init + fetch により) 存在
 	# する。ここで検証しているのは「拒否されること」であって「git 操作が
 	# 一切走らないこと」ではない。
@@ -512,7 +513,7 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	rm -rf "$t"
 
 	# 16. PROD_ALLOW_MUTABLE_REF=1 なら、40 桁 hex でない GIT_REF でも
-	#     警告付きで続行する (rev.6 / D21)。
+	#     警告付きで続行する。
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	out="$(printf 'FOO=bar\n' |
@@ -548,7 +549,7 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 
 	# 18. /run/prod-ref (相当のファイル) が作られ、GIT_REF / GIT_COMMIT /
 	#     MUTABLE_REF の3行が書かれ、mode 644 であること。stderr に
-	#     "resolved to <sha>" が出ること (rev.6 / §4.6)。
+	#     "resolved to <sha>" が出ること。
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	out="$(printf 'FOO=bar\n' |

@@ -4,8 +4,6 @@ name: env-guard
 # リポジトリの .github/workflows/env-guard.yml に 5 行のスタブ
 # (images/runtime-base/templates/project/env-guard.yml) を置いて使う。
 #
-# 設計: docs/prod-secret-isolation-design.md §8.1 / §8.2
-#
 # ----------------------------------------------------------------------------
 # 判定は 1 本。ここが変えるのはスコープだけ
 #
@@ -56,7 +54,6 @@ name: env-guard
 # 指す完全参照呼び出しでも) ため、他 org からの呼び出しが成立するかが未決の
 # まま止まっていた。npm 経由なら版を workflow ファイル自身に直書きできる —
 # workflow は自分の中身を知っているので、自分の ref を知る必要がない。
-# 経緯は images/runtime-base/verification-record.md の項目 63 に残してある。
 #
 # **なぜ版の固定だけでは足りないか。** `npm pack` は取得物のハッシュを検証
 # しない。レジストリが侵害されれば、他 org の CI で攻撃者の置いたスキャナが

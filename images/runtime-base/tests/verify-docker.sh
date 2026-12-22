@@ -2,10 +2,8 @@
 # =============================================================================
 # verify-docker.sh — docker が要る検証項目の実行ハーネス
 #
-# images/runtime-base の設計 (docs/prod-secret-isolation-design.md) には
-# docker / docker compose の実挙動に依存する未検証の前提がいくつも残っている
-# (同ファイル §10、images/runtime-base/verification-record.md 参照)。この
-# dev container には docker が無い — これは設計の前提条件そのものであり
+# docker / docker compose の実挙動に依存する項目を走らせる。この
+# dev container には docker が無い — これは前提条件そのものであり
 # (dev container は Docker socket を持たない)、外さない。そのためこの
 # スクリプトは docker のあるホストで実行する前提で書く。CI (ubuntu-latest)
 # でも手元の macOS ホストでも同じスクリプトが走ることを狙っており、
@@ -13,7 +11,7 @@
 #
 # 測定 (MEASURE) と表明 (ASSERT) を明確に分ける:
 #
-#   - MEASURE: 未確定の設計判断 (§4.2 の tmpfs 短縮形、/src の tmpfs 化) を
+#   - MEASURE: 未確定の設計判断 (素の tmpfs 短縮形、/src の tmpfs 化) を
 #     確定させるための観測。pass/fail 判定はしない。観測した事実をそのまま
 #     出力する。個々のケースが失敗 (docker が非ゼロ終了する等) しても、
 #     それ自体が観測結果なのでスクリプト全体は止めない。
@@ -293,9 +291,10 @@ chmod a+r "$SAFE_GITCONFIG"
 export SAFE_GITCONFIG
 
 # --- compose ファイル生成 --------------------------------------------------------
-# host-tools/compose.prod.yaml は変更しない (rev.5 確定後にオーケストレーターが
-# 直す)。ここでは検証用の一時コピーを mktemp 配下に生成する。プレースホルダ
-# __IMAGE__ を実イメージ参照へ sed で差し替える方式は、entrypoint.test.sh /
+# host-tools/compose.prod.yaml は変更しない。ここでは検証用の一時コピーを
+# mktemp 配下に生成する。
+# プレースホルダ __IMAGE__ を実イメージ参照へ sed で差し替える方式は、
+# entrypoint.test.sh /
 # shim.test.sh の「テストごとに一意な tmpdir へ sed で書き換えたコピーを使う」
 # スタイルを踏襲している。
 #
@@ -497,7 +496,7 @@ services:
 EOS
 sed_inplace "s#__IMAGE__#$IMG#" "$SCRATCH/compose-current.yaml"
 
-# compose-flat.yaml: 設計書 §4.2 が書いている「素の短縮形」
+# compose-flat.yaml: 「素の短縮形」
 # (`tmpfs: ["/run", "/tmp", "/out", "/home/node"]`)。M1 の本題。tmpfs の
 # 記法そのものは素の形のまま残す (M1 が測りたいのはこの形の挙動) が、
 # bare repo を見るための bind mount と safe.directory はバグ1の対象な
@@ -539,7 +538,7 @@ sed_inplace "s#__IMAGE__#$IMG#" "$SCRATCH/compose-flat.yaml"
 # exec 付き tmpfs で測り直す…M9-b はそのまま残す (exec を付ける前後の比較の
 # ため)」)。
 #
-# prod-entrypoint.sh の自己検査 (rev.6 / codex 指摘 #6) は /src が noexec だと
+# prod-entrypoint.sh の自己検査は /src が noexec だと
 # secrets 取込の直後で exit 1 するため、この compose を経由する呼び出しは
 # 毎回そこで止まり、以降の git checkout / pnpm install には到達しない。
 # M9-a/M9-b にとってはそれ自体が観測結果 (noexec だと動かない) だが、M2/M6 は
@@ -735,7 +734,7 @@ diff -u "$ENTRYPOINT_IMAGE_COPY" "$ENTRYPOINT_NO_TMPFS_CHECK" || true
 docker_prod_run() {
 	local repo="$1" ref="$2" stdin_payload="$3"
 	shift 3
-	# /src:exec (bugfix): prod-entrypoint.sh (rev.6 / codex 指摘 #6) は /src が
+	# /src:exec (bugfix): prod-entrypoint.sh は /src が
 	# noexec だと自己検査で exit 1 する。ここで exec を明示しないと、entrypoint
 	# を実際に経由する呼び出し (この関数、および preflight / A5 / A10) が
 	# secrets 取込の直後で毎回落ち、後続の依存ケースが軒並み SKIPPED になる
@@ -811,11 +810,10 @@ fi
 # =============================================================================
 # M1: tmpfs の所有権 (最優先)
 #
-# 設計書 §4.2 は素の短縮形 `tmpfs: ["/run", …]` を書いているが、実装
-# (host-tools/compose.prod.yaml) は「root:root で作られ USER node が
-# /run/secrets を作れず落ちる」との判断で `uid=1000,gid=1000,mode=0755` へ
-# 変えている。この判断の前提 — docker の tmpfs 既定 mode が 1777 で
-# world-writable なので素の形でも通るのではないか — が未検証。
+# 素の短縮形 `tmpfs: ["/run", …]` の挙動を測る。実装
+# (host-tools/compose.prod.yaml) は、素の形が root:root・noexec の tmpfs を
+# 作る (同ファイルのコメントに実測がある) ため `uid=1000,gid=1000,mode=0755`
+# を付けている。
 # =============================================================================
 echo
 echo "=== M1: tmpfs の所有権 ==="
@@ -917,7 +915,7 @@ measure M1 "/home/node を素の tmpfs (mode 1777) にした場合の gh / npm �
 # uid= 形式が拒否される結果が出た場合、この節の結果はその制約の上で読むこと。
 #
 # bugfix: 以前は exec を明示しない compose-src-tmpfs.yaml を使っていたが、
-# prod-entrypoint.sh の /src noexec 自己検査 (rev.6) がここで先に exit 1 して
+# prod-entrypoint.sh の /src noexec 自己検査がここで先に exit 1 して
 # しまい、この節が見たい git 操作 / pnpm install / tmpfs サイズのいずれにも
 # 到達できなかった。M2 は exec の有無そのものを比較する測定ではない
 # (それは M9-d/M9-e の役目) ので、exec 付きに切り替えても測定の意味は
@@ -1912,9 +1910,8 @@ measure M10 "4 ケースのまとめ (書式はタスク指示のとおり)" m10
 #
 # dotenvx 2.0.0 は keyring 対応で run / config / get を
 # @dotenvx/primitives 由来の共有 resolver 経由へ付け替えている。shim
-# (shims/dotenvx) が依存する DOTENV_PRIVATE_KEY_* の env 注入経路が 2.19.2
-# でも従来通り効くかが未検証 (images/runtime-base/Dockerfile のコメント
-# 参照)。
+# (shims/dotenvx) が依存する DOTENV_PRIVATE_KEY_* の env 注入経路が、
+# Dockerfile が焼く 2.x でも従来通り効くかを測る。
 #
 # 推測: `dotenvx encrypt -f <file>` は既存の平文 KEY=value 行をその場で
 # 暗号化し、同じディレクトリの .env.keys に DOTENV_PRIVATE_KEY_<NAME>=…
@@ -1926,6 +1923,10 @@ measure M10 "4 ケースのまとめ (書式はタスク指示のとおり)" m10
 # =============================================================================
 echo
 echo "=== M3: dotenvx 2.x の環境変数注入 ==="
+
+# 測った dotenvx の版を実行ログに残す (M3・M4 共通)。
+m3_dotenvx_version() { docker run --rm "$IMG" /opt/tools/bin/dotenvx --version; }
+measure M3 "イメージ内の dotenvx の版" m3_dotenvx_version
 
 # 1. 環境変数 DOTENV_PRIVATE_KEY_TEST を直接与えて get / run が復号できるか
 #    (shim を経由しない、/opt/tools/bin の実体を直接呼ぶ)。
@@ -2014,8 +2015,8 @@ measure M3 "DOTENV_PRIVATE_KEY_LOCAL + _TEST 同居時、-f .env.test が正し�
 # M4: dotenvx 1.x で暗号化したファイルを 2.x が復号できるか
 #
 # 既存 4 repo は enclave-env の peer range ^1.63.0 下で運用中。runtime-base
-# は dotenvx 2.19.2 を焼くため、1.x で暗号化された .env.* が 2.x でそのまま
-# 読めるかが移行可否を左右する。
+# は dotenvx 2.x (Dockerfile の DOTENVX_VERSION) を焼くため、1.x で暗号化された
+# .env.* が 2.x でそのまま読めるかが移行可否を左右する。
 #
 # 暗号化はランナー側 (コンテナ外) で npx @dotenvx/dotenvx@1.75.1 を使って
 # 行う。ネットワークで npm レジストリから 1.75.1 を取得するため、CI /
@@ -2056,12 +2057,12 @@ m4_legacy_decrypt() {
 		-e DOTENV_PRIVATE_KEY_LEGACY="$key" \
 		"$IMG" dotenvx get -f .env.legacy FOO 2>&1)" || rc=$?
 	if [ "$rc" -eq 0 ] && [ "$out" = "legacy-value" ]; then
-		echo "OK: 1.75.1 で暗号化したファイルを 2.19.2 が復号できた (FOO=$out)"
+		echo "OK: 1.75.1 で暗号化したファイルを焼き込み版の 2.x が復号できた (FOO=$out)"
 	else
 		echo "FAILED (rc=$rc): $out"
 	fi
 }
-measure M4 "dotenvx 1.75.1 で暗号化したファイルを 2.19.2 が DOTENV_PRIVATE_KEY_* env var で復号できるか" m4_legacy_decrypt
+measure M4 "dotenvx 1.75.1 で暗号化したファイルを焼き込み版の 2.x が DOTENV_PRIVATE_KEY_* env var で復号できるか" m4_legacy_decrypt
 
 
 # =============================================================================
@@ -2145,8 +2146,8 @@ m6_n1_named_volume() {
 	compose_run "$SCRATCH/compose-current.yaml" "$proj" "file://$TEST_BARE_DIR" "$TEST_COMMIT" \
 		--entrypoint "$ENTRYPOINT_NO_TMPFS_CHECK" \
 		-T --rm prod sh -c "git tag v9.9.9 $TEST_COMMIT2" <<<"FOO=bar" >/dev/null 2>&1 || rc1=$?
-	# PROD_ALLOW_MUTABLE_REF=1 (bugfix: D21 の追加に伴う変更): この測定は
-	# GIT_REF にタグ (v9.9.9) を渡すことで成立するが、D21 以降 entrypoint は
+	# PROD_ALLOW_MUTABLE_REF=1: この測定は
+	# GIT_REF にタグ (v9.9.9) を渡すことで成立するが、entrypoint は
 	# 完全な commit sha 以外を既定で拒否するため、ref 解決に一度も到達せず
 	# 「rc=1」だけが残る。tmpfs 側は期待どおりの rc に見えてしまうので質が悪い
 	# — 意図した経路を通らずに期待値と一致する、この記録が繰り返し踏んできた
@@ -2175,8 +2176,8 @@ m6_n1_tmpfs() {
 	# 参照) ので、ここは exec 付きの compose-src-tmpfs-exec.yaml を使う。
 	compose_run "$SCRATCH/compose-src-tmpfs-exec.yaml" "$proj" "file://$TEST_BARE_DIR" "$TEST_COMMIT" \
 		-T --rm prod sh -c "git tag v9.9.9 $TEST_COMMIT2" <<<"FOO=bar" >/dev/null 2>&1 || rc1=$?
-	# PROD_ALLOW_MUTABLE_REF=1: m6_n1_named_volume と同じ理由 (D21 の sha ゲートを
-	# 通さないと ref 解決に到達せず、この測定が N-1 を測れない)。tmpfs 側は
+	# PROD_ALLOW_MUTABLE_REF=1: m6_n1_named_volume と同じ理由 (完全な sha を強制する
+	# ゲートを通さないと ref 解決に到達せず、この測定が N-1 を測れない)。tmpfs 側は
 	# 特に紛らわしい — ゲートで落ちても「rc=1」になり、期待値と一致して見える。
 	out2="$(compose_run "$SCRATCH/compose-src-tmpfs-exec.yaml" "$proj" "file://$TEST_BARE_DIR" "v9.9.9" \
 		-e PROD_ALLOW_MUTABLE_REF=1 \
@@ -2936,7 +2937,7 @@ a25_no_top_level_volumes() {
 	n="$(compose_prod_config | jq '.volumes // {} | length')" || return 1
 	[ "$n" = "0" ]
 }
-assert A25 "トップレベル volumes: が実質的に空 (rev.5/D18 で削除済み。config が既定の空コンテナを補う場合に備え has() ではなく length で見る) [docker compose config の解決結果]" a25_no_top_level_volumes
+assert A25 "トップレベル volumes: が実質的に空 (/src を tmpfs にしたので無い。config が既定の空コンテナを補う場合に備え has() ではなく length で見る) [docker compose config の解決結果]" a25_no_top_level_volumes
 
 a26_no_service_volumes() {
 	local n
@@ -2952,7 +2953,7 @@ a27_no_secrets_anywhere() {
 	top_n="$(printf '%s' "$json" | jq '.secrets // {} | length')"
 	[ "$svc_n" = "0" ] && [ "$top_n" = "0" ]
 }
-assert A27 "services.prod.secrets もトップレベル secrets: も実質的に空 (D1 で却下済み、read_only と併用不可) [docker compose config の解決結果]" a27_no_secrets_anywhere
+assert A27 "services.prod.secrets もトップレベル secrets: も実質的に空 (compose secrets は read_only と併用できないので使わない) [docker compose config の解決結果]" a27_no_secrets_anywhere
 
 a28_tmpfs_five_mounts() {
 	local entries paths
