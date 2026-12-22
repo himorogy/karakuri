@@ -82,9 +82,6 @@ else
 	ng "crit 相当の遅れ (0.18.0 -> v0.19.1) は v の有無を無視して minor 1 (rc=$rc out=$out)"
 fi
 
-# major.minor.patch の3桁は一致するが文字列としては異なる版
-# （プレリリース識別子違い等）は、patch 0（0版遅れに読める）ではなく
-# 種別不明を示す differs を返す。
 out="$("$PIN_LAG" lag 1.2.3-alpha 1.2.3-beta)"
 rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = "differs 0" ]; then
@@ -93,8 +90,6 @@ else
 	ng "3桁一致・文字列不一致は differs 0（patch 0 には丸めない） (rc=$rc out=$out)"
 fi
 
-# 否定対照: 上流の版を取得できないとき、none を返して黙るのではなく
-# 取得できない旨を返す。
 out="$("$PIN_LAG" lag 1.2.3 "")"
 rc=$?
 if [ "$rc" -ne 0 ] && [ "$out" = "latest-unavailable" ] && [ "$out" != "none" ]; then
@@ -103,8 +98,6 @@ else
 	ng "否定対照: 上流の版が取得できないとき none ではなく latest-unavailable を返す (rc=$rc out=$out)"
 fi
 
-# 否定対照: 固定値を読み出せないとき（ARG の行が消えた・名前が変わった場合を
-# 含む）読めない旨を返す。
 out="$("$PIN_LAG" lag "" 1.2.3)"
 rc=$?
 if [ "$rc" -ne 0 ] && [ "$out" = "pinned-unreadable" ]; then
@@ -151,8 +144,6 @@ else
 	ng "固定値が advisory の影響範囲に入るとき checked-alert (rc=$rc out=$out)"
 fi
 
-# 否定対照: 照会に失敗したとき、該当なしとして checked-none 側へ通らず、
-# 照会できなかった旨（check-failed）を返す。
 out="$("$PIN_LAG" advisory yes 1 "")"
 rc=$?
 if [ "$rc" -ne 0 ] && [ "$out" = "check-failed" ] && [ "$out" != "checked-none" ]; then
@@ -161,7 +152,6 @@ else
 	ng "否定対照: advisory 照会の失敗は checked-none に化けず check-failed を返す (rc=$rc out=$out)"
 fi
 
-# 照会コマンド自体は成功終了したが、応答が壊れている場合も check-failed。
 out="$("$PIN_LAG" advisory yes 0 "not-json")"
 rc=$?
 if [ "$rc" -ne 0 ] && [ "$out" = "check-failed" ]; then
@@ -170,8 +160,6 @@ else
 	ng "応答が JSON 配列でないときも check-failed (rc=$rc out=$out)"
 fi
 
-# 否定対照: 照会して該当なしだった対象・照会に乗らない対象・照会に失敗した
-# 対象は、いずれも同じ値では返らない。
 not_checked="$("$PIN_LAG" advisory no 0 "")"
 checked_none="$("$PIN_LAG" advisory yes 0 "[]")"
 check_failed="$("$PIN_LAG" advisory yes 1 "" 2>/dev/null || true)"
@@ -316,8 +304,6 @@ else
 	ng "遅れなし + advisory 該当なし -> info (out=$out)"
 fi
 
-# 中心の保証: major の遅れがあっても、advisory の影響を受けていなければ
-# 深刻度は info に留まる。遅れの大きさや種別だけでは alert にならない。
 out="$("$PIN_LAG" severity "major 5" "checked-none")"
 if [ "$out" = "info" ]; then
 	ok "major 5 の遅れ + advisory 該当なし -> それでも info（STATUS を上げない）"
@@ -325,7 +311,6 @@ else
 	ng "major 5 の遅れ + advisory 該当なし -> それでも info（STATUS を上げない）(out=$out)"
 fi
 
-# 遅れが無くても、advisory の影響下にあれば alert になる。
 out="$("$PIN_LAG" severity "none" "checked-alert")"
 if [ "$out" = "alert" ]; then
 	ok "遅れなし + advisory 該当あり -> alert（遅れが無くても alert になりうる）"
@@ -333,7 +318,6 @@ else
 	ng "遅れなし + advisory 該当あり -> alert（遅れが無くても alert になりうる）(out=$out)"
 fi
 
-# 遅れが patch 1つでも、advisory があれば alert になる。
 out="$("$PIN_LAG" severity "patch 1" "checked-alert")"
 if [ "$out" = "alert" ]; then
 	ok "patch 1 の遅れ + advisory 該当あり -> alert"
@@ -341,7 +325,6 @@ else
 	ng "patch 1 の遅れ + advisory 該当あり -> alert (out=$out)"
 fi
 
-# 照会に乗らない対象（not-checked）では、遅れが大きくても alert にならない。
 out="$("$PIN_LAG" severity "major 9" "not-checked")"
 if [ "$out" = "info" ]; then
 	ok "not-checked の対象は遅れが大きくても info に留まる"
@@ -349,7 +332,6 @@ else
 	ng "not-checked の対象は遅れが大きくても info に留まる (out=$out)"
 fi
 
-# 深刻度は alert / info の2値のみであることの直接の確認。
 seen_values=""
 for lag in "none" "major 9" "patch 1"; do
 	for adv in "not-checked" "checked-none" "checked-alert"; do

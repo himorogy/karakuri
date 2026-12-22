@@ -2,11 +2,6 @@ name: egress-proxy
 
 # images/egress-proxy のマルチアーキビルドと GHCR への push。
 #
-# トリガーの使い分け:
-#   tag push (egress-proxy-v*) … リリース。:1 / :1.0 / :1.0.0 / sha-xxxxxxx を push
-#   pull_request                    … 検証ビルドのみ。push しない
-#   workflow_dispatch               … 任意ビルド。push するかは入力で選択（:edge が付く）
-#
 # main への push はトリガーにしていない。浮動タグ :1 を参照する運用では
 # 利用側が引くのはリリースタグだけで、main の各コミットを GHCR に積む必要がないため。
 #
@@ -62,7 +57,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      # タグ名 egress-proxy-v1.0.0 から 1.0.0 を取り出す。
       # metadata-action の type=semver は value を明示すれば ref に依存しない。
       - name: Resolve version from tag
         id: ver
@@ -76,7 +70,6 @@ jobs:
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
-      # push するのはリリースタグのとき、または dispatch で明示指定したとき。
       - name: Decide whether to push
         id: cond
         run: |
@@ -114,7 +107,6 @@ jobs:
           # :latest も生成する。タグ体系に含めていないので明示的に止める。
           flavor: |
             latest=false
-          # semver の 3 行が :1.0.0 / :1.0 / :1 を生む。
           # value を渡しているのでタグ以外のイベントでは enable が false になり無視される。
           tags: |
             type=semver,pattern={{version}},value=${{ steps.ver.outputs.version }},enable=${{ steps.ver.outputs.version != '' }}
@@ -138,7 +130,6 @@ jobs:
           # init-project-firewall.sh と雛形の実体は images/shared/egress-guard にあり、
           # ビルドコンテキストの外にある。コンテキストを広げる代わりに、
           # 必要なディレクトリだけを named build context として追加で供給する。
-          # Dockerfile 側は `COPY --from=egress-guard ...` で受ける。
           build-contexts: |
             egress-guard=images/shared/egress-guard
           platforms: linux/amd64,linux/arm64
@@ -161,9 +152,7 @@ jobs:
       # egress-proxy-bake が焼いた squid.conf を次の docker run へ引き継ぐ手段が
       # (コンテナは --rm で毎回作り直すため) 無いため。
       #
-      # 後半の突き合わせは、init-project-firewall.sh と3つの雛形が named build
-      # context 経由で焼かれたものであり、ビルドキャッシュが古いソースを引き
-      # ずっていないことの検出を目的とする。
+      # 後半の突き合わせは、ビルドキャッシュが古いソースを引きずっていないことの検出。
       - name: Smoke test pushed image
         if: steps.cond.outputs.push == 'true'
         run: |

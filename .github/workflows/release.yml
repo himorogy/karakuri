@@ -17,7 +17,6 @@ on:
     tags:
       - "@himorogy/*@*"
 
-# 既定では何も与えない。必要なジョブで最小限だけ宣言する。
 permissions: {}
 
 # 同一タグの二重実行を防ぐ。公開は不可逆なので、進行中のものは止めない。
@@ -164,8 +163,6 @@ jobs:
         run: |
           set -eu
           NAME="${{ needs.prepare.outputs.name }}"
-          # build スクリプトを持たないパッケージもあるため、
-          # 存在するときだけ実行する。
           pnpm --filter "$NAME" run --if-present build
 
       # pnpm pack にはライフサイクルスクリプトを無効化するオプションが無い
@@ -181,8 +178,6 @@ jobs:
           pnpm pack --pack-destination "$CHECK_DIR"
           "$GITHUB_WORKSPACE/.github/scripts/check-published-modes.sh" "$CHECK_DIR"/*.tgz
 
-      # 公開ジョブへ渡すのは、公開対象のディレクトリのみ。
-      # node_modules は渡さない。
       - name: 成果物を退避する
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -210,7 +205,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      # ビルド済みの内容で上書きする。
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: package
@@ -238,9 +232,8 @@ jobs:
       # 済んでおり、取り消せない。ここで見ているのは「レジストリから引ける状態に
       # なったか」であり、失敗しても公開されていないことを意味しない。
       #
-      # レジストリへの反映には遅延がある。@himorogy/enclave-env@0.3.0 は即座に
-      # 見えたが、@himorogy/egress-guard@0.1.1 は publish 直後の照会が 404 で
-      # 返った（どちらも公開自体は成功していた）。見えるまで待つ。
+      # レジストリへの反映には遅延があり、publish 直後の照会が 404 で返ることが
+      # ある（公開自体は成功している）。見えるまで待つ。
       - name: 公開されたことを確認する
         run: |
           set -eu

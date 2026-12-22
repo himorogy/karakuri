@@ -1,16 +1,9 @@
 #!/usr/bin/env bash
 #
-# base イメージ（runtime-base / devcontainer-base）のリリースタグが、土台の
-# 変更に見合ってイメージの major を上げているかを判定する。
 # .github/workflows/runtime-base.yml と devcontainer-base.yml から呼ばれる。
 #
 # Dockerfile の本文・タグ一覧は呼び出し側が git から取得して渡す。ここでは
 # 取得しない（pin-lag.sh と同じ分担）。
-#
-# サブコマンド:
-#   base     <runtime-base|devcontainer-base>   -> stdin の Dockerfile から土台の文字列
-#   previous <prefix> <this_tag>                -> stdin のタグ一覧から前のリリース
-#   judge    <this_tag> <prev_tag> <this_base> <prev_base> -> 通す(0) / 止める(1)
 set -eu
 
 usage() {
@@ -23,7 +16,6 @@ EOF2
 	exit 64
 }
 
-# ver_gt <a> <b>: MAJOR.MINOR.PATCH の数値比較。
 ver_gt() {
 	local IFS=.
 	local -a a b

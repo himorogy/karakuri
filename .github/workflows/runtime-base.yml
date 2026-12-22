@@ -2,11 +2,6 @@ name: runtime-base
 
 # images/runtime-base のマルチアーキビルドと GHCR への push。
 #
-# トリガーの使い分け:
-#   tag push (runtime-base-v*) … リリース。:3 / :3.0 / :3.0.0 / sha-xxxxxxx を push
-#   pull_request                    … 検証ビルドのみ。push しない
-#   workflow_dispatch               … 任意ビルド。push するかは入力で選択（:edge が付く）
-#
 # main への push はトリガーにしていない。浮動タグ（:3 など）を参照する運用では
 # 利用側が引くのはリリースタグだけで、main の各コミットを GHCR に積む必要がないため。
 #
@@ -75,7 +70,6 @@ jobs:
         with:
           fetch-depth: 0 # 前のリリースのタグと Dockerfile を読む
 
-      # タグ名 runtime-base-v3.0.0 から 3.0.0 を取り出す。
       # metadata-action の type=semver は value を明示すれば ref に依存しない。
       - name: Resolve version from tag
         id: ver
@@ -102,7 +96,6 @@ jobs:
           fi
           "$script" judge "${GITHUB_REF_NAME}" "$prev" "$this_base" "$prev_base"
 
-      # push するのはリリースタグのとき、または dispatch で明示指定したとき。
       - name: Decide whether to push
         id: cond
         run: |
@@ -140,7 +133,6 @@ jobs:
           # :latest も生成する。タグ体系に含めていないので明示的に止める。
           flavor: |
             latest=false
-          # semver の 3 行が :3.0.0 / :3.0 / :3 を生む。
           # value を渡しているのでタグ以外のイベントでは enable が false になり無視される。
           tags: |
             type=semver,pattern={{version}},value=${{ steps.ver.outputs.version }},enable=${{ steps.ver.outputs.version != '' }}
@@ -199,13 +191,6 @@ jobs:
       # 検証でしかない。ビルドキャッシュや将来の変更で焼き込み検証が飛ぶ余地が
       # あるため、push されたイメージ側でも PATH 解決が shim に当たることを
       # 確認する。
-      #
-      # shim の意味論は三値 (存在→注入 / 空→エラー / 不在→素通し)。この
-      # docker run には /run/secrets を一切マウントしていないため「不在」の
-      # ケースにあたる。素通しで dotenvx --version が動くことを確認する。
-      #
-      # core.hooksPath と prod-entrypoint.sh / pre-commit の実行権限は、
-      # イメージに焼き込んだ「制約」がそのまま残っていることの確認。
       - name: Smoke test pushed image
         if: steps.cond.outputs.push == 'true'
         run: |

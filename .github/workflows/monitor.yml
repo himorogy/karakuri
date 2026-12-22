@@ -5,10 +5,7 @@ name: Registry Monitor
 # 出所の主たる証明は provenance で、利用者が npm audit signatures で検証できる。
 #
 # あわせて runtime-base / devcontainer-base が pin している全ての版が、上流の
-# 最新から遅れていないかも見る。base の再ビルドは手動のため、上げ忘れを
-# ここで拾う。遅れの深刻度判定そのものは .github/scripts/pin-lag.sh が持ち、
-# ここでは取得した値を渡して文面を組み立てるだけにする（テストは
-# .github/scripts/tests/pin-lag.test.sh）。
+# 最新から遅れていないかも見る。base の再ビルドは手動のため、上げ忘れをここで拾う。
 on:
   schedule:
     - cron: "0 0 * * *" # 毎日 09:00 JST
@@ -45,7 +42,6 @@ jobs:
           STATUS="ok"
           TEXT=""
 
-          # ok < warn < alert。一度上げた深刻度は下げない。
           escalate() {
             case "$1" in
               alert) STATUS="alert" ;;
@@ -55,12 +51,6 @@ jobs:
 
           PIN_LAG=".github/scripts/pin-lag.sh"
 
-          # check_npm_pin <dockerfile> <ARG名> <npm パッケージ名>
-          #
-          # 固定値・上流最新・advisory 照会の3つを取得し、判定は pin-lag.sh に
-          # 委ねる。深刻度は pin-lag.sh の契約により alert / info の2値のみで、
-          # ここでの warn は「判定そのものが行えない」（値が読めない・取得
-          # できない・照会が失敗した）場合に限る。
           check_npm_pin() {
             local dockerfile="$1" arg_name="$2" package="$3"
             local pinned latest lag lag_rc query_json query_rc adv adv_rc sev
@@ -85,7 +75,6 @@ jobs:
             # 未エスケープで載せない。-f と --method GET の組み合わせは
             # gh api がクエリ文字列として URL エンコードして載せる（値を
             # 素朴に埋め込むと "/" 以降が別のパス階層と誤読されうる）。
-            # 実運用でのエンコード結果は、初回実行時の Slack 文面で確認する。
             query_json=$(gh api /advisories --method GET \
               -f ecosystem=npm -f "affects=${package}@${pinned}" 2>/dev/null) && query_rc=0 || query_rc=$?
             adv=$("$PIN_LAG" advisory yes "$query_rc" "$query_json") && adv_rc=0 || adv_rc=$?
@@ -107,20 +96,12 @@ jobs:
             if [ "$lag" = none ]; then
               TEXT="${TEXT}✅ ${package} ${pinned} は最新（advisory 該当なし）\n\n"
             elif [ "${lag%% *}" = differs ]; then
-              # 3桁とも一致するが文字列が異なる版（プレリリース識別子違い等）。
-              # 「0版遅れ」と読める文面にはしない（文面の出し分けであり、
-              # 深刻度の判断はしない。severity の結果はこの分岐に無関係）。
               TEXT="${TEXT}ℹ️ ${package} の pin が ${pinned}、最新は ${latest}（版数では比較できない差がある、advisory 該当なし）。次回の棚卸しで確定する\n\n"
             else
               TEXT="${TEXT}ℹ️ ${package} の pin が ${pinned}、最新は ${latest}（${lag} 遅れ、advisory 該当なし）。次回の棚卸しで確定する\n\n"
             fi
           }
 
-          # report_lag_no_advisory <表示名> <dockerfile> <固定値の場所> <固定値> <上流最新>
-          #
-          # crit / golang builder 向け。供給元が npm と別で advisory 照会に
-          # 乗らないため、advisory は常に not-checked 扱いになる（照会して
-          # いないことを常に文面に残す）。
           report_lag_no_advisory() {
             local label="$1" dockerfile="$2" locator="$3" pinned="$4" latest="$5"
             local lag lag_rc
@@ -144,17 +125,12 @@ jobs:
             if [ "$lag" = none ]; then
               TEXT="${TEXT}✅ ${label} ${pinned} は最新（advisory は照会対象外）\n\n"
             elif [ "${lag%% *}" = differs ]; then
-              # 3桁とも一致するが文字列が異なる版（プレリリース識別子違い等）。
-              # 「0版遅れ」と読める文面にはしない（文面の出し分けであり、
-              # 深刻度の判断はしない）。
               TEXT="${TEXT}ℹ️ ${label} の pin が ${pinned}、最新は ${latest}（版数では比較できない差がある、advisory は照会対象外）。次回の棚卸しで確定する\n\n"
             else
               TEXT="${TEXT}ℹ️ ${label} の pin が ${pinned}、最新は ${latest}（${lag} 遅れ、advisory は照会対象外）。次回の棚卸しで確定する\n\n"
             fi
           }
 
-          # check_node_image <表示名> <イメージ名> <タグの接頭辞> <index.json の本文>
-          #
           # ソースの FROM は major しか持たず patch が書かれていないため、
           # 露出は配布中のイメージを見ないと分からない。
           check_node_image() {
@@ -319,10 +295,6 @@ jobs:
             check_npm_pin "$RUNTIME_BASE_DOCKERFILE" DOTENVX_VERSION "@dotenvx/dotenvx"
             check_npm_pin "$RUNTIME_BASE_DOCKERFILE" WRANGLER_VERSION wrangler
 
-            # node は npm ではなく Node.js 自身の security release を持つ。
-            # 焼き込み版との比較は check_node_image が配布イメージで行う。
-            # ここでは maintenance / EOL までの残り日数を出すだけで、
-            # 日数の大小で escalate はしない。
             NODE_PINNED=$(sed -n 's/^FROM node:\([0-9]*\).*/\1/p' "$RUNTIME_BASE_DOCKERFILE" | head -1)
             NODE_SCHEDULE=$(curl -fsS https://raw.githubusercontent.com/nodejs/Release/main/schedule.json 2>/dev/null) || NODE_SCHEDULE=""
 
