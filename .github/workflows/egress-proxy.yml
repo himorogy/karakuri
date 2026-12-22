@@ -14,9 +14,8 @@ name: egress-proxy
 # そのまま実行されることを防ぐ。併記しているタグは、更新時に何を見ればよいかの手がかり。
 #
 # docker/* の 5 つはリポジトリの action 許可リストに明示的に載せてある。このジョブは
-# packages: write を持つため、第三者 action を動かすこと自体が
-# docs/secure-publish.md §4.3 の原則から外れる。判断の根拠と、将来これを外す道筋は
-# 同 §4.6 を参照。
+# packages: write を持つため、第三者 action を動かすこと自体が原則から外れる。
+# 判断の根拠と、将来これを外す道筋は docs/conventions.md「公開経路」を参照。
 
 on:
   push:

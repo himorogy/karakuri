@@ -13,7 +13,7 @@
 # および devcontainer-base・egress-proxy がイメージへ COPY する bin/ である。
 # packages/env-guard/README.md は npm パッケージとして、devcontainer-base/bin/ と
 # egress-proxy/bin/ は他 org のイメージへ渡るコードとして、他 org の手元へ渡る。
-# images/devcontainer-base の文書は対象外 (docs/secure-publish.md の節を参照している)。
+# images/devcontainer-base の文書は対象外。
 #
 set -uo pipefail
 
