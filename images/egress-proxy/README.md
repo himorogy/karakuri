@@ -3,7 +3,7 @@
 `images/shared/egress-guard` の `layer: "l7"`（既定）が使う L7 proxy sidecar の、GHCR で配布する prebuilt image。
 
 ```
-ghcr.io/himorogy/egress-proxy:1
+ghcr.io/himorogy/egress-proxy:2
 ```
 
 **何のために** — squid の据え方（非 root、`-N`、ACL の置き場所、cache manager の拒否、`dstdomain -n`）はどのプロジェクトでも変える理由が無い部分で、それを prebuilt image に焼き込むことで、利用側に残るのは `firewall.json` から ACL と `mode` を焼く 1 コマンドだけになる。
@@ -23,8 +23,8 @@ ghcr.io/himorogy/egress-proxy:1
 
 ```dockerfile
 FROM your-base-image
-COPY --from=ghcr.io/himorogy/egress-proxy:1@sha256:<digest> /usr/local/bin/init-project-firewall.sh /usr/local/bin/init-project-firewall.sh
-COPY --from=ghcr.io/himorogy/egress-proxy:1@sha256:<digest> /usr/share/egress-guard/templates/ /usr/share/egress-guard/templates/
+COPY --from=ghcr.io/himorogy/egress-proxy:2@sha256:<digest> /usr/local/bin/init-project-firewall.sh /usr/local/bin/init-project-firewall.sh
+COPY --from=ghcr.io/himorogy/egress-proxy:2@sha256:<digest> /usr/share/egress-guard/templates/ /usr/share/egress-guard/templates/
 ```
 
 ## 使い方
@@ -36,7 +36,7 @@ services:
   egress-proxy:
     build:
       dockerfile_inline: |
-        FROM ghcr.io/himorogy/egress-proxy:1
+        FROM ghcr.io/himorogy/egress-proxy:2
         COPY firewall.json /firewall.json
         RUN egress-proxy-bake /firewall.json
 ```
@@ -61,9 +61,9 @@ services:
 
 | タグ | 内容 |
 |---|---|
-| `:1` | メジャー内の最新。**利用側が参照するのはこれ** |
-| `:1.0` | マイナー内の最新 |
-| `:1.0.0` | 特定バージョン |
+| `:2` | メジャー内の最新。**利用側が参照するのはこれ** |
+| `:2.0` | マイナー内の最新 |
+| `:2.0.0` | 特定バージョン |
 | `sha-<commit>` | ビルド元コミット |
 | `:edge` | `workflow_dispatch` からの任意ビルド |
 

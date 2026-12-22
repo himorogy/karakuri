@@ -164,10 +164,10 @@ services:
       # firewall.json を COPY するため、dev と同じディレクトリを context にする。
       context: .
       dockerfile_inline: |
-        FROM ghcr.io/himorogy/egress-proxy:1
+        FROM ghcr.io/himorogy/egress-proxy:2
         COPY firewall.json /firewall.json
         RUN egress-proxy-bake /firewall.json
-      # 浮動タグ :1 を追随させる。
+      # 浮動タグ :2 を追随させる。
       pull: true
 
     cap_drop: [ALL]
