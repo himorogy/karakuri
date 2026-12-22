@@ -1,21 +1,16 @@
 #!/usr/bin/env bash
 #
-# 配布物の file mode の検査。
+# mode と中身は working tree ではなく index から読む。clone と git archive は
+# index の mode をそのまま配り、npm pack が配る working tree の mode も index
+# からのチェックアウトである (npm 11.17.0 で実測)。手元の working tree を直に
+# 見ると、core.fileMode=false や exec ビットを持てないファイルシステムで食い違う。
 #
-# mode と中身のどちらも working tree ではなく index から読む。clone と
-# git archive はそのまま index の mode を配る。npm pack が配るのは working
-# tree の mode だが (npm 11.17.0 で実測)、その working tree は index からの
-# チェックアウトである。手元の working tree を直に見ると、core.fileMode=false
-# や exec ビットを持てないファイルシステムで食い違う。
+# 「実行して使うもの」と「読み込んで使うもの」の区別は shebang の有無で代用する。
+# 代用は判定の手段で、約束は mode の側にある。
 #
-# 「実行して使うもの」と「読み込んで使うもの」の区別を shebang の有無で代用
-# している。代用は判定の手段で、約束は mode の側にある——shebang の書き方を
-# 縛る規約を足しているのではない。
-#
-# images/runtime-base/bin と images/runtime-base/shims は対象外である。配られる
-# のは clone ではなくイメージで、実行権は Dockerfile の chmod が付ける。shebang
-# を持つ 100644 がそこに在るのは設計であり、docs/guarantees.md の C-2b が
-# そちらを約束として持っている。
+# images/runtime-base/bin と images/runtime-base/shims は対象外。配られるのは
+# clone ではなくイメージで、実行権は Dockerfile の chmod が付ける。shebang を
+# 持つ 100644 がそこに在るのは設計である。
 #
 set -uo pipefail
 

@@ -2,29 +2,24 @@
 # =============================================================================
 # verify-docker.sh — docker が要る検証項目の実行ハーネス
 #
-# docker / docker compose の実挙動に依存する項目を走らせる。この
-# dev container には docker が無い — これは前提条件そのものであり
-# (dev container は Docker socket を持たない)、外さない。そのためこの
-# スクリプトは docker のあるホストで実行する前提で書く。CI (ubuntu-latest)
-# でも手元の macOS ホストでも同じスクリプトが走ることを狙っており、
-# jq 以外に macOS に既定で入っていないツールには依存しない。
+# docker / docker compose の実挙動に依存する項目を走らせる。dev container は
+# docker socket を持たないので、docker のあるホストで実行する (CI の
+# ubuntu-latest でも手元の macOS ホストでも同じスクリプトが走る。jq 以外に
+# macOS に既定で入っていないツールには依存しない)。
 #
-# 測定 (MEASURE) と表明 (ASSERT) を明確に分ける:
+# 測定 (MEASURE) と表明 (ASSERT) を分ける:
 #
-#   - MEASURE: 未確定の設計判断 (素の tmpfs 短縮形、/src の tmpfs 化) を
-#     確定させるための観測。pass/fail 判定はしない。観測した事実をそのまま
-#     出力する。個々のケースが失敗 (docker が非ゼロ終了する等) しても、
-#     それ自体が観測結果なのでスクリプト全体は止めない。
-#   - ASSERT: 設計上こうあるべきと確定している性質。落ちたらスクリプトは
-#     最後に非ゼロ終了する (CI のジョブを赤くする)。個々の ASSERT が
-#     失敗しても他の ASSERT / MEASURE の実行は続ける。
+#   - MEASURE: 決着済みの設計判断と README の主張の、実測の根拠を残す記録。
+#     観測した事実をそのまま出力し、pass/fail 判定はしない。ケースが失敗
+#     (docker が非ゼロ終了する等) してもそれ自体が観測結果なので、スクリプト
+#     全体は止めない。条件が確定した観測は ASSERT へ上げる (A36 の前例)。
+#   - ASSERT: 確定している性質。落ちたらスクリプトは最後に非ゼロ終了する
+#     (CI のジョブを赤くする)。個々の失敗で他の ASSERT / MEASURE は止めない。
 #
-# 個々のケースの失敗でスクリプト自体が即死しないよう、判定はすべて
-# measure() / assert() ヘルパーに閉じ込め、対象コマンドは
-# `if value="$(cmd)"; then …` の形 (if の条件式は set -e の対象外) で
-# 呼び出す。トップレベルの set -e はセットアップ (bare repo 作成、compose
-# ファイル生成) だけを対象にしており、そこが失敗するのは環境が壊れている
-# ことを意味するので素直に落ちてよい。
+# 判定はすべて measure() / assert() ヘルパーに閉じ込め、対象コマンドは
+# `if value="$(cmd)"; then …` の形 (if の条件式は set -e の対象外) で呼ぶ。
+# トップレベルの set -e が対象にするのはセットアップ (bare repo 作成、compose
+# ファイル生成) だけで、そこが失敗するのは環境が壊れているということ。
 #
 # 使い方:
 #   RUNTIME_BASE_IMAGE=runtime-base:verify bash verify-docker.sh
@@ -71,16 +66,11 @@ ASSERT_FAIL=0
 
 # measure <id> <label> <fn> [args...]
 #
-# <fn> の標準出力 (2>&1 で標準エラーも合流) を「観測事実」として記録する。
-# <fn> が非ゼロ終了しても、それ自体が観測結果でありうるため
-# (例: 「uid=1000,gid=1000,mode=0755 形がそもそも受け付けられるか」は
-# 受け付けられなかった場合の docker のエラー出力こそが知りたい値)、
-# ここでは pass/fail の判定を一切行わない。
-#
-# `if value="$("$@" 2>&1)"; then :; fi` は if の条件式なので、"$@" が
-# 非ゼロ終了しても (このヘルパー自身の) set -e は発火しない。command
-# substitution は対象コマンドの終了コードに関わらず標準出力を捕捉するため、
-# 失敗時でも value には出力が残る。
+# <fn> の標準出力 (2>&1 で標準エラーも合流) を観測事実として記録する。<fn> が
+# 非ゼロ終了してもそれ自体が観測結果でありうる (例: uid= 形が受け付けられな
+# かった場合の docker のエラー出力こそが知りたい値) ので、pass/fail は判定しない。
+# `if value="$("$@" 2>&1)"` は if の条件式なので set -e が発火せず、失敗時にも
+# value には出力が残る。
 measure() {
 	local id="$1" label="$2"
 	shift 2
@@ -93,10 +83,8 @@ measure() {
 
 # assert <id> <desc> <fn> [args...]
 #
-# <fn> が exit 0 なら ok、非ゼロなら FAIL として記録する。ここも同じ
-# `if out="$("$@" 2>&1)"` の形で set -e から保護し、1 個のケースの失敗が
-# スクリプト全体を落とさないようにする。最終的な非ゼロ終了は summary の
-# 末尾でまとめて行う。
+# <fn> が exit 0 なら ok、非ゼロなら FAIL として記録する。measure と同じ形で
+# set -e から保護し、最終的な非ゼロ終了は summary の末尾でまとめて行う。
 assert() {
 	local id="$1" desc="$2"
 	shift 2
@@ -116,30 +104,18 @@ assert() {
 
 # --- ハーネス前提の健全性ゲート ---------------------------------------------------
 #
-# 「全体に対する要求」: 個々のケースの失敗が「ハーネスの都合」(bare repo
-# のマウント不備など、セットアップ段階の問題) なのか「測定対象の性質」
-# (docker/dotenvx/git 自体の挙動) なのかを出力から区別できるようにする。
-# バグ1 が典型例で、$SCRATCH がコンテナへ bind mount されていないと
-# bare repo への fetch が全滅し、同じ git エラーが 10 箇所以上に並んで
-# 読み取りに手間取った。
+# 個々のケースの失敗が「ハーネスの都合」(bare repo のマウント不備など) なのか
+# 「測定対象の性質」(docker/dotenvx/git 自体の挙動) なのかを出力から区別できる
+# ようにする。$SCRATCH がコンテナへ bind mount されていないと bare repo への
+# fetch が全滅し、同じ git エラーが 10 箇所以上に並んで読み取りに手間取った。
 #
-# HARNESS_GIT_OK は「bare repo がコンテナ内から実際に fetch/checkout
-# できるか」の前提が生きているかを表すグローバルフラグ。preflight (M1
-# セクション開始前) で一度だけ実測して確定させ、0 なら以降の bare repo
-# fetch 依存ケース (M1 の compose 経由分 / M2 / M6 / A5 / A6 / A10 /
-# A16 / B1〜B4) を実行せず SKIPPED として記録する。A11 (GIT_REF 未指定) は
-# compose のパース時点で失敗が確定するため fetch の成否と無関係、A17 (broker
-# 失敗の伝播) も broker 自体が secrets を一切渡さず失敗する経路なので
-# fetch の成否と無関係 — この 2 つはゲートの対象に含めない。A35 (named
-# volume の /src を tmpfs 自己検査が止める) と A36 (/run が tmpfs でない
-# 構成) も、entrypoint が fetch より前の自己検査で終わる経路なので同様に
-# ゲートの対象に含めない。A19〜A34 (出荷
-# compose.prod.yaml の構造検証) は docker (compose config) は使うが bare
-# repo は使わないため、そもそもこのゲートの対象にならない。
+# HARNESS_GIT_OK は「bare repo がコンテナ内から fetch/checkout できる」前提が
+# 生きているかのフラグ。preflight で一度だけ実測して確定させ、0 なら
+# measure_git / assert_git を使う bare repo 依存のケースを SKIPPED として記録する。
+# fetch より前に終わるケースと、compose config だけを見るケースは対象にしない。
 HARNESS_GIT_OK=1
 
-# measure_git <id> <label> <fn> [args...]
-# 前提が壊れていれば実行せず SKIPPED を記録する measure() のラッパー。
+# measure_git <id> <label> <fn> [args...] — 前提が壊れていれば SKIPPED を記録する measure() のラッパー。
 measure_git() {
 	if [ "$HARNESS_GIT_OK" -eq 0 ]; then
 		local id="$1" label="$2" line
@@ -151,10 +127,9 @@ measure_git() {
 	measure "$@"
 }
 
-# assert_git <id> <desc> <fn> [args...]
-# 前提が壊れていれば実行せず SKIP を記録する assert() のラッパー。SKIP は
-# ASSERT_PASS にも ASSERT_FAIL にもカウントしない (ハーネス側の不備を
-# 測定対象の合否として扱わないため)。
+# assert_git <id> <desc> <fn> [args...] — 前提が壊れていれば SKIP を記録する
+# assert() のラッパー。SKIP は ASSERT_PASS にも ASSERT_FAIL にも数えない
+# (ハーネス側の不備を測定対象の合否として扱わないため)。
 assert_git() {
 	if [ "$HARNESS_GIT_OK" -eq 0 ]; then
 		local id="$1" desc="$2" line
@@ -167,24 +142,19 @@ assert_git() {
 }
 
 # --- 後片付け -------------------------------------------------------------------
-# 個々のテストが作る named volume / container は各テスト関数の中で
-# --rm や明示的な docker volume rm を使って自己完結的に片付ける (measure /
-# assert は command substitution 経由でサブシェル実行になるため、テスト
-# 関数の中でグローバルな配列に登録する方式は使えない)。ここでのトップ
-# レベルの trap は SCRATCH ディレクトリの削除だけを担う。
+# named volume / container は各テスト関数の中で --rm や docker volume rm で自己
+# 完結的に片付ける (measure / assert はサブシェル実行なので、グローバルな配列へ
+# 登録する方式は使えない)。ここの trap は SCRATCH の削除だけを担う。
 SCRATCH="$(mktemp -d)"
 cleanup() {
 	rm -rf "$SCRATCH" 2>/dev/null || true
 }
 trap cleanup EXIT
 
-# コンテナへ bind mount する compose ファイル側の ${SCRATCH_DIR} 補間用。
-# docker compose はファイルをパースする時点で「docker compose を起動した
-# シェルの環境」を見て ${...} を展開するため (compose_run() のコメント
-# 参照)、ここで export しておけば以降の全 docker compose 呼び出しで
-# 単一の SCRATCH パスがそのままコンテナ内パスとしても使える
-# (ホスト側とコンテナ側でパスを分けない = GIT_REPO の file:// URL を
-# そのまま使い回せる、というバグ1の直し方に合わせている)。
+# コンテナへ bind mount する compose ファイル側の ${SCRATCH_DIR} 補間用。docker
+# compose はファイルをパースする時点で、起動したシェルの環境から ${...} を展開する。
+# ここで export しておけば、単一の SCRATCH パスをホスト側とコンテナ側で共通に使え
+# (GIT_REPO の file:// URL をそのまま使い回せる)。
 export SCRATCH_DIR="$SCRATCH"
 
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -197,11 +167,10 @@ echo "repo root: $REPO_ROOT"
 echo "scratch: $SCRATCH"
 
 # --- テスト用 bare repo ---------------------------------------------------------
-# GIT_REPO に file:// URL を渡すことで、ネットワークにもトークンにも依存
-# せず fetch/checkout の経路をコンテナ内から実際に走らせられる
-# (images/runtime-base/tests/entrypoint.test.sh と同じ考え方)。2 コミット
-# 用意するのは M6 (N-1: ref 汚染) が「別コミットへのローカルタグ」を必要と
-# するため。
+# GIT_REPO に file:// URL を渡すと、ネットワークにもトークンにも依存せず
+# fetch/checkout の経路をコンテナ内から実際に走らせられる (entrypoint.test.sh と同じ
+# 考え方)。2 コミット用意するのは、ref 汚染の測定が「別コミットへのローカルタグ」を
+# 必要とするため。
 TEST_BARE_DIR="$SCRATCH/test-bare.git"
 TEST_WORK_DIR="$SCRATCH/test-work"
 git init -q --bare "$TEST_BARE_DIR"
@@ -219,67 +188,53 @@ git -C "$TEST_WORK_DIR" commit -q -am commit2
 git -C "$TEST_WORK_DIR" push -q origin HEAD:refs/heads/main
 TEST_COMMIT2="$(git -C "$TEST_WORK_DIR" rev-parse HEAD)"
 
-# --- このリポジトリ自身の bare mirror (M2: pnpm install --frozen-lockfile 用) ---
-# pnpm-lock.yaml を持つ実在のリポジトリで frozen-lockfile install が
-# read_only + tmpfs 下で完走するかを見るため、テスト材料にはこのリポジトリ
-# 自身を使う (タスク指示のとおり)。
+# --- このリポジトリ自身の bare mirror (pnpm install --frozen-lockfile 用) -------
+# pnpm-lock.yaml を持つ実在のリポジトリで frozen-lockfile install が read_only +
+# tmpfs 下で完走するかを見るため、材料にはこのリポジトリ自身を使う。
 SELF_BARE_DIR="$SCRATCH/self-bare.git"
 git clone -q --bare --no-hardlinks "$REPO_ROOT" "$SELF_BARE_DIR"
 SELF_COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
-# バグ1: GitHub Actions の actions/checkout は detached HEAD で checkout
-# する。REPO_ROOT が detached HEAD の場合、そこから作った bare clone は
-# refs/heads/* を一切持たない (detached HEAD 自体は clone 先の HEAD には
-# なるが、どの refs/heads/* にも属さない)。prod-entrypoint.sh の
-# `git fetch --tags --prune origin` は既定 refspec
-# (+refs/heads/*:refs/remotes/origin/*) なので、ブランチ ref が無ければ
-# 何も fetch されず、コンテナ内の repo に SELF_COMMIT が存在しないまま
-# `checkout --detach` が `fatal: reference is not a tree` で落ちる
-# (M2 全滅の原因)。SELF_COMMIT を指すブランチ ref を明示的に作って
-# fetch 対象にする。test bare repo (TEST_BARE_DIR) が影響を受けないのは
-# push 時に明示的に refs/heads/main を作っているため。
-#
-# `git branch -f` ではなく `update-ref` を使う: bare repo に対する
-# ref 操作そのもの (HEAD やカレントブランチの状態に依存しない、単なる
-# refs/heads/main の作成/更新) であることを明確にするため。
+# GitHub Actions の actions/checkout は detached HEAD で checkout するので、そこから
+# 作った bare clone は refs/heads/* を持たない。prod-entrypoint.sh の
+# `git fetch --tags --prune origin` は既定 refspec (+refs/heads/*:refs/remotes/origin/*)
+# なので、ブランチ ref が無いと何も fetch されず、コンテナ内に SELF_COMMIT が存在
+# しないまま `checkout --detach` が `fatal: reference is not a tree` で落ちる。
+# SELF_COMMIT を指すブランチ ref を明示的に作って fetch 対象にする。test bare repo
+# (TEST_BARE_DIR) は push 時に refs/heads/main を作っているので影響を受けない。
+# `git branch -f` でなく update-ref なのは、HEAD やカレントブランチに依存しない
+# 単なる ref の作成/更新にするため。
 git --git-dir="$SELF_BARE_DIR" update-ref refs/heads/main "$SELF_COMMIT"
 
 echo "test bare repo: $TEST_BARE_DIR (commit1=$TEST_COMMIT commit2=$TEST_COMMIT2)"
 echo "self bare repo: $SELF_BARE_DIR (commit=$SELF_COMMIT)"
 
-# バグ1: 次に同じ問題 (bare repo にブランチ ref が無くて fetch が全滅する)
-# が起きたら、この show-ref の出力を見れば一目で分かるようにしておく。
+# bare repo にブランチ ref が無いと fetch が全滅するので、診断用に refs を出しておく。
 echo "test bare repo refs (git --git-dir=$TEST_BARE_DIR show-ref):"
 git --git-dir="$TEST_BARE_DIR" show-ref || echo "(show-ref: refs が無い)"
 echo "self bare repo refs (git --git-dir=$SELF_BARE_DIR show-ref):"
 git --git-dir="$SELF_BARE_DIR" show-ref || echo "(show-ref: refs が無い)"
 
 # --- コンテナ (uid 1000) から $SCRATCH 配下を読めるようにする -------------------
-# バグ1: $SCRATCH はランナーのユーザー (ubuntu-latest では通常 uid 1001 の
-# "runner"。dev container の node と同じ uid 1000 とは限らない) の所有で
-# 作られる一方、コンテナは uid 1000 で走る。素の bind mount (:ro) だけでは
-# 「コンテナから見えるが、そのユーザーには読めない」状態になりうるため、
-# world 読み取り + 実行 (traverse) 権限を明示的に付与する。
+# $SCRATCH はランナーのユーザー (ubuntu-latest では通常 uid 1001) の所有で作られる
+# 一方、コンテナは uid 1000 で走る。素の bind mount (:ro) だけでは、コンテナから
+# 見えてもそのユーザーには読めない状態になりうるので、world 読み取り + 実行
+# (traverse) 権限を明示的に付与する。
 #
-# 加えて、file:// fetch は git-upload-pack をコンテナ内で起動するが、
-# git 2.35+ の safe.directory (CVE-2022-24765 対策) は「実行ユーザーと
-# リポジトリ所有者の uid が一致しない」bare repo を "detected dubious
-# ownership" として拒否する。$SCRATCH はランナーのユーザー所有で、コンテナは
-# uid 1000 で走るため必ず踏む (2026-08-06 の CI 1 回目で実測)。
+# 加えて、file:// fetch は git-upload-pack をコンテナ内で起動するが、git 2.35+ の
+# safe.directory (CVE-2022-24765 対策) は、実行ユーザーとリポジトリ所有者の uid が
+# 一致しない bare repo を "detected dubious ownership" として拒否する。
 #
-# GIT_CONFIG_COUNT / GIT_CONFIG_KEY_0 / GIT_CONFIG_VALUE_0 で
-# safe.directory を渡しても**効かない**。git は safe.directory を
-# protected configuration (system / global) からしか読まない。-c や
-# GIT_CONFIG_* はコマンドライン相当のスコープとして扱われ、意図的に無視
-# される — そうしないと、信頼できないリポジトリ自身がこの検査を無効化
-# できてしまうため。CI 1 回目はこれで preflight ごと落ちた。
+# GIT_CONFIG_COUNT / GIT_CONFIG_KEY_0 / GIT_CONFIG_VALUE_0 で safe.directory を
+# 渡しても**効かない**。git は safe.directory を protected configuration
+# (system / global) からしか読まず、-c や GIT_CONFIG_* はコマンドライン相当の
+# スコープとして意図的に無視される (信頼できないリポジトリ自身がこの検査を無効化
+# できてしまうため)。効くのは「global スコープの config ファイルの場所」を差し
+# 替える GIT_CONFIG_GLOBAL で、読み取り専用でマウント済みの $SCRATCH 上に置き、各
+# コンテナへ環境変数で渡す。
 #
-# 効くのは GIT_CONFIG_GLOBAL で、これは「global スコープの config ファイル
-# の場所」を差し替えるので safe.directory が読まれる。読み取り専用で
-# マウント済みの $SCRATCH 上に置き、各コンテナへ環境変数で渡す。
-#
-# なお、この dubious ownership 自体はハーネス固有の事情である。実運用の
-# GIT_REPO は https URL であり、ローカルの所有者検査は関与しない。
+# この dubious ownership はハーネス固有の事情で、実運用の GIT_REPO は https URL
+# なのでローカルの所有者検査は関与しない。
 chmod -R a+rX "$SCRATCH"
 
 SAFE_GITCONFIG="$SCRATCH/gitconfig-safe"
@@ -291,53 +246,34 @@ chmod a+r "$SAFE_GITCONFIG"
 export SAFE_GITCONFIG
 
 # --- compose ファイル生成 --------------------------------------------------------
-# host-tools/compose.prod.yaml は変更しない。ここでは検証用の一時コピーを
-# mktemp 配下に生成する。
-# プレースホルダ __IMAGE__ を実イメージ参照へ sed で差し替える方式は、
-# entrypoint.test.sh /
-# shim.test.sh の「テストごとに一意な tmpdir へ sed で書き換えたコピーを使う」
-# スタイルを踏襲している。
+# host-tools/compose.prod.yaml は変更せず、検証用の一時コピーを mktemp 配下に生成
+# する。プレースホルダ __IMAGE__ を sed で実イメージ参照へ差し替える方式は、
+# entrypoint.test.sh / shim.test.sh の「テストごとに一意な tmpdir へ sed で書き換え
+# たコピーを使う」スタイルを踏襲している。
 #
-# quoted heredoc (<<'EOS') を使う理由: compose ファイルの中身には
-# ${GIT_REPO:?GIT_REPO is required} のような、docker compose 自身に展開させ
-# たい ${...} 構文が含まれる。unquoted heredoc だとこのスクリプト自身の
-# シェルがその場で展開しようとし、GIT_REPO 未設定なら `:?` でこのスクリプト
-# 自体が即座に落ちてしまう。
+# quoted heredoc (<<'EOS') を使うのは、compose ファイルに docker compose 自身に
+# 展開させたい ${GIT_REPO:?GIT_REPO is required} のような ${...} が含まれるため。
+# unquoted だとこのスクリプトのシェルがその場で展開し、GIT_REPO 未設定なら `:?` で
+# このスクリプト自体が落ちる。
 
 # --- A: 出荷 host-tools/compose.prod.yaml の構造検証 (docker が要る、jq を使う) --
 #
-# 下の compose-current.yaml 等は全て自前生成物であり、実際に配布する
-# host-tools/compose.prod.yaml 自身は一度も検証されていなかった。自前生成物
-# とのずれ (tmpfs のオプション、read_only、user、ulimits、logging 等) が
-# 入り込んでも検出できない。
+# 下の compose-current.yaml 等は全て自前生成物なので、実際に配布する
+# host-tools/compose.prod.yaml との間にずれ (tmpfs のオプション、read_only、user、
+# ulimits、logging 等) が入り込んでも検出できない。出荷物そのものを見る。
 #
-# 最初の実装は js-yaml で YAML テキストをパースしていたが、js-yaml はこの
-# リポジトリの直接依存ではなく node_modules/.pnpm 配下の transitive
-# dependency でしかない。このスクリプトを実際に実行する CI
-# (runtime-base-verify.yml) は docker イメージのビルドと検証だけを目的と
-# しており `pnpm install` を一切行わないため node_modules 自体が存在せず、
-# A19〜A34 相当のケースが「js-yaml が見つからない」で恒常的に FAIL する
-# ことが分かった (この dev container で node_modules/.pnpm を使って実際に
-# 確認済み。CI では未確認だが、CI が pnpm install をしないこと自体は
-# runtime-base-verify.yml を読んで確認済み)。
+# YAML のパースは js-yaml ではなく `docker compose -f <file> config --format json`
+# + jq で行う。CI (runtime-base-verify.yml) は docker イメージのビルドと検証だけを
+# 目的に `pnpm install` を行わず、node_modules が存在しないため、js-yaml が見つから
+# なくて恒常的に FAIL した。加えて `docker compose config` は compose が実際に
+# どう解釈するかを返すので、ファイルを消費する当のパーサで検証できる。
 #
-# 依存を増やす (CI に pnpm install を足す) のではなく無くす方向で直す:
-# `docker compose -f <file> config --format json` + `jq` に置き換える。
-# このスクリプトは元から docker 前提であり (冒頭で docker / docker compose
-# の存在を必須にしている)、jq は ubuntu-latest ランナーに標準で入って
-# いる。加えて `docker compose config` は「compose が実際にどう解釈するか」
-# を返すため、YAML のテキストを見るより強い検査になる — ファイルを消費する
-# 当のパーサで検証できる。
+# `config` は `${GIT_REPO:?…}` / `${GIT_REF:?…}` を実際に補間するため、実行の
+# たびにダミー値を渡す (下の compose_prod_config())。ダミー値は明らかにダミーと
+# 分かる文字列にして、出力に紛れ込んでも実在のリポジトリと誤認しないようにする。
 #
-# `config` は `${GIT_REPO:?…}` / `${GIT_REF:?…}` を実際に補間するため、
-# 実行のたびにダミー値を GIT_REPO / GIT_REF として渡す (下の
-# compose_prod_config()。compose_run() と同じ「コマンドの前置きで環境変数
-# を渡す」形)。ダミー値は明らかにダミーだと分かる文字列にして、万一出力に
-# 紛れ込んでも実在のリポジトリと誤認しないようにする。
-#
-# A19〜A34 は docker さえあれば動き、bare repo は要らない。preflight
-# (bare repo の到達性、この下の「harness preflight」参照) の成否には
-# 一切依存させない — 常に assert() を使い、assert_git() は使わない。
+# A19〜A34 は docker さえあれば動き、bare repo は要らない。preflight の成否には
+# 依存させず、常に assert() を使い assert_git() は使わない。
 if ! command -v jq >/dev/null 2>&1; then
 	echo "verify-docker: jq が見つからない。A19〜A34 (出荷 compose.prod.yaml の構造 ASSERT) は jq が前提。" >&2
 	exit 1
@@ -345,32 +281,19 @@ fi
 
 COMPOSE_PROD_YAML="$REPO_ROOT/host-tools/compose.prod.yaml"
 
-# compose_prod_config
-# 出荷ファイルを `docker compose config --format json` で解決した JSON を
-# 標準出力へ返す。GIT_REPO/GIT_REF はダミー値 (`:?` の補間さえ通ればよく、
-# config はパースと変数展開だけを行い、コンテナは起動しないので実際に
-# fetch できる値である必要はない)。
+# compose_prod_config — 出荷ファイルを `docker compose config --format json` で解決
+# した JSON を返す。GIT_REPO/GIT_REF のダミー値は `:?` の補間さえ通ればよい
+# (config はパースと変数展開だけで、コンテナは起動しない)。
 compose_prod_config() {
 	GIT_REPO="verify-dummy-git-repo-do-not-use" GIT_REF="verify-dummy-git-ref-do-not-use" \
 		docker compose -f "$COMPOSE_PROD_YAML" config --format json
 }
 
-# tmpfs_entries_or_fail
-# services.prod.tmpfs を `docker compose config` の JSON から取り出し、
-# 想定した「文字列の配列 (短縮記法 "<path>:<opts>" のまま)」であることを
-# 確認してから、その JSON 配列 (compact 1 行) を標準出力へ返す。
-#
-# 未確認: `docker compose config --format json` が tmpfs エントリを
-# object 形 (例: {target: "/src", tmpfs: {size: ...}}) へ正規化する
-# 可能性を、docker の無いこの環境では実行して確認できていない。
-# compose-spec のドキュメント上、`tmpfs:` はサービスの短縮記法であって
-# `volumes:` のような長形式スキーマ (type/source/target/...) を持たない
-# ため文字列のまま残る可能性が高いと考えているが未確認のままにしている。
-# 仮に object 形へ正規化されていた場合、uid=/gid=/exec のような
-# compose-spec の tmpfs 長形式に存在しないオプションがどこに (あるいは
-# 消えて) 現れるかは全くの未知数なので、それを推測でパースして「たまたま
-# 一致したことにする」よりも、想定と違う形が来た時点でここで明確な
-# メッセージ付きで失敗させる方が安全と判断した。
+# tmpfs_entries_or_fail — services.prod.tmpfs を取り出し、想定した形 (短縮記法
+# "<path>:<opts>" の文字列の配列) であることを確認して compact 1 行の JSON 配列を
+# 返す。config が object 形へ正規化した場合に、uid=/gid=/exec が現れる場所を推測で
+# パースして「たまたま一致」にするより、想定と違う形が来た時点で明確なメッセージで
+# 失敗させる方が安全。
 tmpfs_entries_or_fail() {
 	local json entries
 	json="$(compose_prod_config)" || return 1
@@ -385,31 +308,24 @@ tmpfs_entries_or_fail() {
 # --- B: 出荷 host-tools/compose.prod.yaml からの最小派生 (docker が要る) --------
 #
 # A が構造の表明 (静的パース) であるのに対し、B は実際にコンテナを起動して
-# entrypoint が完走することを見る。「派生」であって「書き直し」ではない —
-# 出荷ファイルそのものを cp して sed で書き換える。加えてよい変更は次の
-# 3 点だけ (タスク指示のとおり):
+# entrypoint が完走することを見る。出荷ファイルそのものを cp して sed で書き換える
+# 「派生」で、加えてよい変更は次の 3 点だけ:
 #   1. image: を実イメージ参照 ($IMG) へ差し替える (プレースホルダ digest は
 #      実在しないため pull できない)。
-#   2. bare repo (file:// URL) を読むための bind mount を volumes: として
-#      追加する ($SCRATCH を読み取り専用で)。
-#   3. GIT_CONFIG_GLOBAL を environment: に追加する (safe.directory 対策。
-#      compose-current.yaml 等、他の compose ファイルと同じ値)。
-# 他は一切変えない。sed 置換のたびに「置換が実際に効いたか」を grep で検証
-# してから先へ進む — 効かないまま素通りすると、B が「出荷ファイルを検証して
-# いる」つもりで実は壊れた/変化していないファイルを検証してしまう。
+#   2. bare repo (file:// URL) を読むための bind mount を volumes: として追加する。
+#   3. GIT_CONFIG_GLOBAL を environment: に追加する (safe.directory 対策)。
+# sed 置換のたびに効いたかを grep で検証してから先へ進む。効かないまま素通りすると、
+# B が出荷ファイルを検証しているつもりで、変化していないファイルを検証してしまう。
 COMPOSE_SHIPPED="$SCRATCH/compose-shipped.yaml"
 cp "$COMPOSE_PROD_YAML" "$COMPOSE_SHIPPED"
 
-# sed_inplace <script> <file>
-# BSD sed の -i は拡張子を必須引数にとり、GNU sed と書き方が合わない。
-# 一時ファイルへ出力して置き換える形ならどちらの sed でも同じ結果になる。
+# sed_inplace <script> <file> — BSD sed の -i は拡張子を必須引数にとり GNU sed と
+# 書き方が合わない。一時ファイルへ出力して置き換える形ならどちらでも同じ結果になる。
 sed_inplace() {
 	sed "$1" "$2" >"$2.sedtmp" && mv "$2.sedtmp" "$2"
 }
 
-# 変更 1/3: image:
-# 出荷ファイルの image: 行は単独行 (`    image: ghcr.io/...`) なので行全体を
-# 置換する。$IMG 自体は展開させたいので二重引用符の sed スクリプトを使う。
+# 変更 1/3: image:。$IMG は展開させたいので二重引用符の sed スクリプトを使う。
 sed_inplace "s#^\(    image:\).*#\1 $IMG#" "$COMPOSE_SHIPPED"
 if grep -q 'REPLACE_WITH_ACTUAL_DIGEST' "$COMPOSE_SHIPPED"; then
 	echo "verify-docker: compose-shipped.yaml の image: 置換が効いていない (プレースホルダが残っている)。B の派生セットアップが壊れている。" >&2
@@ -421,14 +337,11 @@ if ! grep -qF "    image: $IMG" "$COMPOSE_SHIPPED"; then
 fi
 
 # 変更 2/3: GIT_CONFIG_GLOBAL を environment: に追加。
-# `GIT_REF: ...` の行は出荷ファイルに一箇所しか無い (services.prod.environment
-# 直下) ので、その直後に 1 行差し込む。単引用符で丸ごと囲み、${SAFE_GITCONFIG}
-# はこのスクリプトのシェルに展開させず、docker compose 自身の展開に委ねる
-# (他の compose-*.yaml と同じ書き方)。sed の s/// 置換テキスト中で改行を
-# 挿入するには、埋め込む改行の直前にバックスラッシュを置く古典的な書き方が
-# 要る (GNU/BSD どちらの sed でも動く移植性のためのイディオム)。
-# SC2016: 単引用符は意図的。${SAFE_GITCONFIG} はこのスクリプトのシェルではなく
-# docker compose に展開させたい。
+# `GIT_REF: ...` の行は出荷ファイルに一箇所 (services.prod.environment 直下) しか
+# 無いので、その直後に 1 行差し込む。${SAFE_GITCONFIG} はこのスクリプトのシェルでは
+# なく docker compose に展開させるので単引用符で囲む (SC2016)。sed の s/// 置換で
+# 改行を挿入するには、改行の直前にバックスラッシュを置く古典的な書き方が要る
+# (GNU/BSD どちらの sed でも動く)。
 # shellcheck disable=SC2016
 sed_inplace 's/^\(      GIT_REF: .*\)$/\1\
       GIT_CONFIG_GLOBAL: ${SAFE_GITCONFIG}/' "$COMPOSE_SHIPPED"
@@ -438,10 +351,9 @@ if ! grep -qF '      GIT_CONFIG_GLOBAL: ${SAFE_GITCONFIG}' "$COMPOSE_SHIPPED"; t
 	exit 1
 fi
 
-# 変更 3/3: bare repo 用の bind mount を volumes: として追加。
-# `    read_only: true` の直前に差し込む (services.prod 直下、他のトップ
-# レベルキーと同じ 4-space インデント)。${SCRATCH_DIR} も同様に展開させない。
-# SC2016: 単引用符は意図的 (上と同じ理由)。
+# 変更 3/3: bare repo 用の bind mount を volumes: として追加。`    read_only: true`
+# の直前 (services.prod 直下の 4-space インデント) に差し込む。${SCRATCH_DIR} も
+# docker compose に展開させる (SC2016)。
 # shellcheck disable=SC2016
 sed_inplace 's/^\(    read_only: true\)$/    volumes:\
       - ${SCRATCH_DIR}:${SCRATCH_DIR}:ro\
@@ -457,15 +369,11 @@ echo "=== B: 出荷 compose.prod.yaml からの派生 diff (許される変更�
 diff -u "$COMPOSE_PROD_YAML" "$COMPOSE_SHIPPED" || true
 
 # compose-current.yaml: host-tools/compose.prod.yaml と同一の tmpfs 記法
-# (uid=1000,gid=1000,mode=...) + /src は named volume。M1 (compose 経由の
-# uid= 形式受け入れ確認) / M6 (named volume 再利用時の N-1 / N-2) / A11 /
-# A17 で使う。
-# バグ1: bare repo (file:// URL) をコンテナ内の git から見えるように
-# $SCRATCH をそのまま (ホスト側パス=コンテナ内パス) 読み取り専用で
-# bind mount する。read_only: true は追加の bind mount を妨げない。
-# GIT_CONFIG_GLOBAL は git の safe.directory を全許可にした config を
-# global スコープとして読ませる (dubious ownership 対策。GIT_CONFIG_* 形式
-# では効かない理由は $SCRATCH の chmod 直前のコメント参照)。
+# (uid=1000,gid=1000,mode=...) + /src は named volume (volume 再利用で起きる問題の
+# 再現用)。以降の compose ファイルも、bare repo を見るため $SCRATCH をホスト側パス
+# =コンテナ内パスで読み取り専用 bind mount し (read_only: true は追加の bind mount を
+# 妨げない)、GIT_CONFIG_GLOBAL で safe.directory を全許可にした config を読ませる
+# (GIT_CONFIG_* 形式では効かない理由は $SCRATCH の chmod 直前のコメント)。
 cat >"$SCRATCH/compose-current.yaml" <<'EOS'
 volumes:
   prod-src:
@@ -496,11 +404,8 @@ services:
 EOS
 sed_inplace "s#__IMAGE__#$IMG#" "$SCRATCH/compose-current.yaml"
 
-# compose-flat.yaml: 「素の短縮形」
-# (`tmpfs: ["/run", "/tmp", "/out", "/home/node"]`)。M1 の本題。tmpfs の
-# 記法そのものは素の形のまま残す (M1 が測りたいのはこの形の挙動) が、
-# bare repo を見るための bind mount と safe.directory はバグ1の対象な
-# ので他の compose ファイルと同様に入れる。
+# compose-flat.yaml: 「素の短縮形」(`tmpfs: ["/run", "/tmp", "/out", "/home/node"]`)。
+# tmpfs の記法は素の形のまま残す (測りたいのはこの形の挙動)。
 cat >"$SCRATCH/compose-flat.yaml" <<'EOS'
 volumes:
   prod-src:
@@ -531,20 +436,14 @@ services:
 EOS
 sed_inplace "s#__IMAGE__#$IMG#" "$SCRATCH/compose-flat.yaml"
 
-# compose-src-tmpfs.yaml: M9-a/M9-b 専用 (bugfix で用途を絞った。旧: M2 も
-# これを使っていた)。/src の tmpfs に `exec` を明示しない「現状形」で、M9-e
-# (exec 付き) との比較対象という意味そのものが測定内容なので、ここに exec を
-# 足してはならない (M9-d と同じ理由。M9 セクションのコメント参照: 「M9-e が
-# exec 付き tmpfs で測り直す…M9-b はそのまま残す (exec を付ける前後の比較の
-# ため)」)。
+# compose-src-tmpfs.yaml: M9-a/M9-b 専用。/src の tmpfs に `exec` を明示しない
+# 「現状形」で、M9-e (exec 付き) との比較対象という意味そのものが測定内容なので、
+# ここに exec を足してはならない。
 #
-# prod-entrypoint.sh の自己検査は /src が noexec だと
-# secrets 取込の直後で exit 1 するため、この compose を経由する呼び出しは
-# 毎回そこで止まり、以降の git checkout / pnpm install には到達しない。
-# M9-a/M9-b にとってはそれ自体が観測結果 (noexec だと動かない) だが、M2/M6 は
-# tmpfs /src の他の性質 (df サイズ、git 操作の完走、ref 汚染が消えるか) を
-# 見たいのであって noexec 自体を測りたいわけではないため、M2/M6 は
-# compose-src-tmpfs-exec.yaml (下記) に切り替えた。
+# prod-entrypoint.sh の自己検査は /src が noexec だと secrets 取込の直後で exit 1
+# するため、この compose を経由する呼び出しは毎回そこで止まる。M9-a/M9-b には
+# それ自体が観測結果 (noexec だと動かない) だが、tmpfs /src の他の性質を見たい
+# 節は compose-src-tmpfs-exec.yaml (下記) を使う。
 cat >"$SCRATCH/compose-src-tmpfs.yaml" <<'EOS'
 services:
   prod:
@@ -572,19 +471,11 @@ services:
 EOS
 sed_inplace "s#__IMAGE__#$IMG#" "$SCRATCH/compose-src-tmpfs.yaml"
 
-# compose-src-tmpfs-exec.yaml: M9-e 用。compose-src-tmpfs.yaml と全く同じだが
-# /src の tmpfs オプションに `exec` を明示している点だけが違う。CI 5 回目で
-# M9-a / M9-b がともに rc=126 (tsup: Permission denied) で落ちた件 (M9 参照) の
-# 原因を「/src の tmpfs に既定で付く noexec」と疑っており、M9-d でその実測を
-# 取ったうえで、この compose ファイルで M9-b (案B) を exec 付きで測り直す。
-#
-# bugfix (prod-entrypoint.sh の /src noexec 自己検査追加に伴う変更): M2 と
-# M6 の tmpfs /src ケースも、entrypoint を経由して git checkout /
-# pnpm install / ref 汚染確認まで到達する必要があるため、この exec 付き
-# ファイルを流用する (compose-src-tmpfs.yaml 側のコメント参照)。M2/M6 は
-# 元々「uid=1000,gid=1000,mode=0755 形の /src tmpfs で実運用できるか」を
-# 見る節であって exec の有無自体を比較する測定ではないため、exec を足しても
-# 測定の意味は変わらない。
+# compose-src-tmpfs-exec.yaml: compose-src-tmpfs.yaml と全く同じで、/src の tmpfs
+# オプションに `exec` を明示している点だけが違う。M9-e が M9-b (案B) を exec 付きで
+# 測り直すほか、entrypoint を経由して git checkout / pnpm install / ref 汚染確認まで
+# 到達する必要のある節がこちらを使う。exec の有無自体を比較する測定ではないので、
+# exec を足しても測定の意味は変わらない。
 cat >"$SCRATCH/compose-src-tmpfs-exec.yaml" <<'EOS'
 services:
   prod:
@@ -612,9 +503,8 @@ services:
 EOS
 sed_inplace "s#__IMAGE__#$IMG#" "$SCRATCH/compose-src-tmpfs-exec.yaml"
 
-# compose-anon.yaml: M7 (匿名 volume の削除) 用の最小構成。GIT_REPO / GIT_REF
-# も entrypoint も不要 (entrypoint を上書きして prod-entrypoint.sh を経由
-# させない)。匿名 volume がひとつ増える設定だけがあればよい。
+# compose-anon.yaml: M7 (匿名 volume の削除) 用の最小構成。匿名 volume がひとつ増える
+# 設定だけがあればよく、entrypoint を上書きして prod-entrypoint.sh を経由させない。
 cat >"$SCRATCH/compose-anon.yaml" <<'EOS'
 services:
   prod:
@@ -625,16 +515,15 @@ services:
 EOS
 sed_inplace "s#__IMAGE__#$IMG#" "$SCRATCH/compose-anon.yaml"
 
-# compose-run-volume.yaml: A36 用。secret の置き場 (/run) だけを tmpfs から
-# 外し、ホスト側ディレクトリの bind mount に差し替えた構成。/src は tmpfs
-# (exec 付き) のままにする — entrypoint の自己検査は /src を先に見るため、
-# /src も named volume にすると /run 側の検査に到達しない。
+# compose-run-volume.yaml: A36 用。secret の置き場 (/run) だけを tmpfs から外して
+# ホスト側ディレクトリの bind mount に差し替えた構成。/src は tmpfs (exec 付き) の
+# ままにする — entrypoint の自己検査は /src を先に見るので、/src も named volume に
+# すると /run 側の検査に到達しない。
 #
-# named volume ではなく bind mount にする理由: named volume は root 所有で
-# 初期化されるため uid 1000 の `mkdir -p /run/secrets` が先に失敗し、自己
-# 検査に到達するかどうか以前の話になる。ホスト側に uid 1000 が書ける
-# ディレクトリを用意して差せば、少なくとも「secrets を書けるが tmpfs では
-# ない」という、この検査が本当に想定している状況に近づけられる。
+# named volume ではなく bind mount にするのは、named volume が root 所有で初期化
+# されて uid 1000 の `mkdir -p /run/secrets` が先に失敗するため。uid 1000 が書ける
+# ディレクトリを差せば、「secrets を書けるが tmpfs ではない」という検査が想定する
+# 状況に近づけられる。
 mkdir -p "$SCRATCH/run-bind"
 chmod 0777 "$SCRATCH/run-bind"
 cat >"$SCRATCH/compose-run-volume.yaml" <<'EOS'
@@ -666,30 +555,21 @@ sed_inplace "s#__IMAGE__#$IMG#" "$SCRATCH/compose-run-volume.yaml"
 
 # --- tmpfs 自己検査を無効化した entrypoint のコピー (M1 の uid= 形 / M6 用) ----
 #
-# prod-entrypoint.sh に「/src と secret の置き場が tmpfs であること」の自己
-# 検査が入った。これは named volume を /src に差したときのドリフト (前回実行
-# が /src/.git/config に書き残した設定が、次回の entrypoint 自身の git 操作
-# で発火する) への防壁で、A35 が実際に止まることを確認する。
+# prod-entrypoint.sh の「/src と secret の置き場が tmpfs であること」の自己検査は、
+# named volume を /src に差した構成を止める防壁で、A35 が実際に止まることを確認する。
+# 一方 M6 は、その構成で ref 汚染 (N-1) と .git/config の持続 (N-2) が再現する
+# ことの実測記録で、防壁が checkout 前に止めると測定が成立しない。M1 の uid= 形
+# (/run stat) も、compose-current.yaml 経由で /src が named volume なので同じ理由で
+# 止まる。
 #
-# 一方 M6 は、まさにその「named volume だと N-1 / N-2 が再現する」ことの
-# 実測記録であり、防壁が入って entrypoint が checkout 前に止まると測定自体
-# が成立しなくなる (M6 は防壁の根拠なので記録として残したい)。M1 の uid= 形
-# (/run stat) も compose-current.yaml 経由で /src が named volume なので
-# 同じ理由で止まる。
+# そこでこの 2 つだけは、自己検査の対象パスをどのマウントとも一致しない番兵パスへ
+# 差し替えたコピーを entrypoint として使う (自己検査は「該当行なし」の WARNING を
+# 出して続行する)。entrypoint を経由しない形は採らない: N-2 が見たいのは
+# entrypoint 自身の fetch/checkout/reset/clean が fsmonitor を起動させるかだから。
 #
-# そこでこの 2 つだけは、自己検査の対象パスをどのマウントとも一致しない
-# 番兵パスへ差し替えたコピーを entrypoint として使う (自己検査は「該当行
-# なし」の WARNING を出して続行する)。entrypoint を経由しない形 (git 操作を
-# 手で並べる) は採らない: N-2 が見たいのは「entrypoint 自身の
-# fetch/checkout/reset/clean が fsmonitor を起動させるか」であり、entrypoint
-# を外すと測定の意味が変わってしまうため。
-#
-# コピー元は作業ツリーの bin/ ではなくイメージの中身にする。両者がずれて
-# いても、M1 / M6 が測るのは常に検証対象のイメージ側になる。
-#
-# sed が効かなかった場合 (entrypoint 側の書き方が変わった場合) は黙って
-# 素通りさせず、ここで落とす。素通りすると M6 が「自己検査で止まった rc=1」
-# を N-1 / N-2 の結果として記録してしまい、偽の測定になる。
+# コピー元は作業ツリーの bin/ ではなくイメージの中身にして、測るのが常に検証対象の
+# イメージ側になるようにする。sed が効かなかった場合は、素通りさせず落とす。
+# 素通りすると M6 が「自己検査で止まった rc=1」を N-1 / N-2 の結果として記録する。
 ENTRYPOINT_IMAGE_COPY="$SCRIPTS_DIR/prod-entrypoint-image.sh"
 ENTRYPOINT_NO_TMPFS_CHECK="$SCRIPTS_DIR/prod-entrypoint-no-tmpfs-check.sh"
 if ! docker run --rm --entrypoint cat "$IMG" /usr/local/bin/prod-entrypoint.sh >"$ENTRYPOINT_IMAGE_COPY"; then
@@ -704,9 +584,7 @@ if grep -q 'for mnt_target in' "$ENTRYPOINT_IMAGE_COPY" &&
 	echo "verify-docker: tmpfs 自己検査の無効化 (sed 置換) が効いていない。このまま進めると M6 が「自己検査で止まった結果」を N-1 / N-2 の測定として記録してしまうため停止する。" >&2
 	exit 1
 fi
-# $SCRATCH への chmod -R a+rX はこのファイルを作る前に済んでいるため、
-# コンテナ (uid 1000) から読める・実行できるよう個別に付け直す
-# ($SAFE_GITCONFIG と同じ理由)。
+# $SCRATCH への chmod -R a+rX はこのファイルを作る前に済んでいるので、コンテナ (uid 1000) から読める・実行できるよう個別に付け直す。
 chmod a+rx "$ENTRYPOINT_NO_TMPFS_CHECK"
 
 echo
@@ -714,33 +592,24 @@ echo "=== M1 (uid= 形) / M6 (named volume) 用 entrypoint コピーの diff (tm
 diff -u "$ENTRYPOINT_IMAGE_COPY" "$ENTRYPOINT_NO_TMPFS_CHECK" || true
 
 # --- docker run 共通ラッパー (compose.prod.yaml と等価な docker run flags) -----
-# compose を経由しない ASSERT の多く (A5, A7〜A10, A16 等) は、compose の
-# パーサ挙動そのものではなく entrypoint / shim の挙動を見たいだけなので、
-# docker run に直接 host-tools/compose.prod.yaml と同じオプションを渡す。
-# これらは M1 で uid= 形式が実際に機能することが前提になる。M1 が否定的な
-# 結果を出した場合、この関数を経由する ASSERT 群は同じ前提の上で失敗する
-# ことになるが、それ自体が「uid= 形式が壊れている」という情報を運ぶので
-# そのままにしておく。
+# compose を経由しない ASSERT の多くは、compose のパーサ挙動ではなく entrypoint /
+# shim の挙動を見たいので、docker run に host-tools/compose.prod.yaml と同じ
+# オプションを直接渡す。M1 で uid= 形式が機能することが前提で、否定的な結果が出れば
+# この関数を経由する ASSERT 群も同じ前提で失敗するが、それ自体が「uid= 形式が
+# 壊れている」という情報を運ぶのでそのままにする。
 #
 # docker_prod_run <GIT_REPO> <GIT_REF> <stdin-payload> <cmd...>
 #
-# -v "$SCRATCH:$SCRATCH:ro" (バグ1): bare repo を作った先そのままの
-# パスでコンテナへ bind mount する。ホスト側とコンテナ側でパスを分けない
-# ことで、生成済みの GIT_REPO=file://$SCRATCH/... URL をそのまま使い回せる。
-# GIT_CONFIG_GLOBAL (バグ1): git の safe.directory を全許可にした config を
-# global スコープとして読ませる。GIT_CONFIG_COUNT/KEY_0/VALUE_0 の形式では
-# 効かない (git は safe.directory を protected configuration からしか読ま
-# ない。詳細は $SCRATCH の chmod 直前のコメント参照)。
+# -v "$SCRATCH:$SCRATCH:ro" と GIT_CONFIG_GLOBAL の理由は $SCRATCH の chmod 直前の
+# コメント。
 docker_prod_run() {
 	local repo="$1" ref="$2" stdin_payload="$3"
 	shift 3
-	# /src:exec (bugfix): prod-entrypoint.sh は /src が
-	# noexec だと自己検査で exit 1 する。ここで exec を明示しないと、entrypoint
-	# を実際に経由する呼び出し (この関数、および preflight / A5 / A10) が
-	# secrets 取込の直後で毎回落ち、後続の依存ケースが軒並み SKIPPED になる
-	# (CI 11 回目で発火)。他の /run /tmp /out /home/node は自己検査の対象外
-	# なので noexec のままでよい (B2 が「/run に noexec があること」を別途 assert
-	# している)。
+	# /src:exec: prod-entrypoint.sh は /src が noexec だと自己検査で exit 1 する。
+	# exec を明示しないと、entrypoint を経由する呼び出し (この関数、preflight、A5、
+	# A10) が secrets 取込の直後で毎回落ち、後続の依存ケースが軒並み SKIPPED になる。
+	# /run /tmp /out /home/node は自己検査の対象外なので noexec のままでよい
+	# (B2 が「/run に noexec があること」を別途 assert している)。
 	printf '%s' "$stdin_payload" | docker run --rm -i \
 		--read-only \
 		--user 1000:1000 \
@@ -759,13 +628,10 @@ docker_prod_run() {
 
 # compose_run <compose-file> <project> <GIT_REPO> <GIT_REF> <run 引数...>
 #
-# GIT_REPO / GIT_REF は `docker compose run -e` ではなく、docker compose
-# プロセス自身の環境変数として渡す。compose ファイルの
-# `${GIT_REPO:?…}` 展開は compose がファイルをパースする時点で「docker
-# compose を起動したシェルの環境」を見て行われるため、`run` に `-e` で
-# 渡しても展開には間に合わない (それはコンテナの env には効くが、YAML
-# 展開はその前に完了している必要がある)。prod-run.sh が
-# `GIT_REPO=… GIT_REF=… bash prod-run.sh …` の形を取っているのと同じ理由。
+# GIT_REPO / GIT_REF は `docker compose run -e` ではなく docker compose プロセス自身の
+# 環境変数として渡す。`${GIT_REPO:?…}` の展開は compose がファイルをパースする時点で
+# 起動したシェルの環境を見て行われ、`run -e` では間に合わない。prod-run.sh が
+# `GIT_REPO=… GIT_REF=… bash prod-run.sh …` の形を取るのと同じ理由。
 compose_run() {
 	local file="$1" proj="$2" repo="$3" ref="$4"
 	shift 4
@@ -773,9 +639,7 @@ compose_run() {
 		docker compose -f "$file" -p "$proj" run "$@"
 }
 
-# compose_down <compose-file> <project>
-# GIT_REPO / GIT_REF は compose のパース時に必須なので、down でも要る。
-# down はコンテナを作らないため値の中身は使われない。
+# compose_down <compose-file> <project> — GIT_REPO / GIT_REF は compose のパース時に必須なので down でも要る (値は使われない)。
 compose_down() {
 	if ! GIT_REPO=unused GIT_REF=unused \
 		docker compose -f "$1" -p "$2" down -v >/dev/null 2>&1; then
@@ -786,14 +650,12 @@ compose_down() {
 # =============================================================================
 # harness preflight: bare repo がコンテナから見えるか
 #
-# 「全体に対する要求」: 前提のセットアップ (bare repo が作れた・
-# コンテナからマウント経由で見える) は測定に入る前に検査し、失敗して
-# いたらそこで HARNESS ERROR を出して以降の依存ケースを SKIPPED として
-# 記録する (同じ git エラーを何度も並べない)。docker_prod_run() は
-# uid=1000,gid=1000,mode=0755 形の tmpfs を使うため、この preflight が
-# 通れば M1 の flat 形 (raw tmpfs) 以外の全 fetch 依存ケースの前提は
-# 生きている。flat 形自身の mkdir 可否は M1 が測る対象そのものなので
-# ここでは判定しない。
+# セットアップ (bare repo が作れた・コンテナからマウント経由で見える) は測定に
+# 入る前に検査し、失敗していたら HARNESS ERROR を出して以降の依存ケースを SKIPPED
+# として記録する (同じ git エラーを何度も並べない)。docker_prod_run() は
+# uid=1000,gid=1000,mode=0755 形の tmpfs を使うので、この preflight が通れば、
+# M1 の flat 形以外の全 fetch 依存ケースの前提は生きている。flat 形自身の mkdir
+# 可否は M1 が測る対象そのものなのでここでは判定しない。
 # =============================================================================
 echo
 echo "=== harness preflight ==="
@@ -808,12 +670,11 @@ else
 fi
 
 # =============================================================================
-# M1: tmpfs の所有権 (最優先)
+# M1: tmpfs の所有権
 #
-# 素の短縮形 `tmpfs: ["/run", …]` の挙動を測る。実装
-# (host-tools/compose.prod.yaml) は、素の形が root:root・noexec の tmpfs を
-# 作る (同ファイルのコメントに実測がある) ため `uid=1000,gid=1000,mode=0755`
-# を付けている。
+# 素の短縮形 `tmpfs: ["/run", …]` の挙動を測る。素の形は root:root・noexec の
+# tmpfs を作る (host-tools/compose.prod.yaml のコメントに実測がある) ので、実装は
+# `uid=1000,gid=1000,mode=0755` を付けている。
 # =============================================================================
 echo
 echo "=== M1: tmpfs の所有権 ==="
@@ -845,11 +706,7 @@ m1_run_raw_mkdir_mode() {
 measure M1 "↑成功時、umask 077 下で作られた /run/secrets の mode" m1_run_raw_mkdir_mode
 
 # --- docker run: uid=/gid=/mode= 形式がそもそも受け付けられるか -----------------
-# 推測: docker run --tmpfs の SRC:OPTIONS 記法は size / mode に加えて
-# uid= / gid= もカーネルの tmpfs マウントオプションとしてそのまま透過する
-# はずだが、docker/containerd の版によっては未対応で拒否される可能性がある
-# ため、ここでは受理可否そのものを観測する (docker のあるホストでしか
-# 確認できない)。
+# docker run --tmpfs の uid= / gid= が受理されるかを観測する (docker/containerd の版によっては拒否されうる)。
 m1_run_uid_form() {
 	docker run --rm --tmpfs /run:uid=1000,gid=1000,mode=0755 "$IMG" \
 		stat -c '%a %U:%G' /run
@@ -876,12 +733,10 @@ measure_git M1 "docker compose run (素の短縮形) で node が mkdir /run/sec
 
 m1_compose_uid_stat() {
 	local proj="verify-m1-uid-$$"
-	# --entrypoint (bugfix: tmpfs 自己検査の追加に伴う変更): compose-current.yaml
-	# は /src が named volume なので、素の entrypoint だと自己検査が secrets 取込
-	# の直後に exit 1 し、この測定が見たい `stat /run` に到達しない。ここで
-	# 測りたいのは compose が uid=/gid=/mode= 形を受理するかであって自己検査
-	# ではないため、検査対象パスを番兵へ差し替えたコピーを使う (詳細は setup
-	# の ENTRYPOINT_NO_TMPFS_CHECK のコメント)。
+	# --entrypoint: compose-current.yaml は /src が named volume なので、素の
+	# entrypoint だと自己検査が secrets 取込の直後に exit 1 し、見たい `stat /run` に
+	# 届かない。測りたいのは compose が uid=/gid=/mode= 形を受理するかなので、検査
+	# 対象パスを番兵へ差し替えたコピーを使う。
 	compose_run "$SCRATCH/compose-current.yaml" "$proj" "file://$TEST_BARE_DIR" "$TEST_COMMIT" \
 		--entrypoint "$ENTRYPOINT_NO_TMPFS_CHECK" \
 		-T --rm prod sh -c 'stat -c "%a %U:%G" /run' <<<"FOO=bar"
@@ -905,21 +760,13 @@ measure M1 "/home/node を素の tmpfs (mode 1777) にした場合の gh / npm �
 
 
 # =============================================================================
-# M2: /src の tmpfs 化 (最優先)
+# M2: /src の tmpfs 化
 #
-# named volume から tmpfs へ変更することが決まっている (ref 汚染と
-# .git/config 持続攻撃を構造的に消すため、M6 参照)。ここでは実現可能性
-# — read_only 下での git 操作の完走、pnpm install の完走、store の逃げ先、
-# tmpfs 既定サイズ、RAM 使用量 — を測る。compose-src-tmpfs-exec.yaml
-# (/src も uid=1000,gid=1000,mode=0755 の tmpfs、exec 付き) を使う。M1 で
-# uid= 形式が拒否される結果が出た場合、この節の結果はその制約の上で読むこと。
-#
-# bugfix: 以前は exec を明示しない compose-src-tmpfs.yaml を使っていたが、
-# prod-entrypoint.sh の /src noexec 自己検査がここで先に exit 1 して
-# しまい、この節が見たい git 操作 / pnpm install / tmpfs サイズのいずれにも
-# 到達できなかった。M2 は exec の有無そのものを比較する測定ではない
-# (それは M9-d/M9-e の役目) ので、exec 付きに切り替えても測定の意味は
-# 変わらない。
+# read_only 下での git 操作の完走、pnpm install の完走、store の逃げ先、tmpfs
+# 既定サイズ、RAM 使用量を測る。compose-src-tmpfs-exec.yaml (/src も
+# uid=1000,gid=1000,mode=0755 の tmpfs、exec 付き) を使う。noexec のままだと
+# 自己検査が先に exit 1 して何にも到達しない。exec の有無の比較は M9-d/M9-e の役目。
+# M1 で uid= 形式が拒否された場合、この節の結果はその制約の上で読むこと。
 # =============================================================================
 echo
 echo "=== M2: /src の tmpfs 化 ==="
@@ -962,10 +809,7 @@ m2_pnpm_install() {
 }
 measure_git M2 "read_only + tmpfs /src で pnpm install --frozen-lockfile が完走するか、store の逃げ先" m2_pnpm_install
 
-# tmpfs 既定サイズ。df -h /src は mount 直後の値 (install の有無に関わらず
-# カーネルが割り当てる上限であって使用量ではない)。node_modules を含む
-# 実運用に足りるかどうかは、この上限と M2 の du -sh /src (使用量) を突き合わせて
-# 判断する。
+# tmpfs 既定サイズ。df -h /src は mount 直後の値で、使用量ではなく上限。実運用に足りるかは、M2 の du -sh /src (使用量) と突き合わせて判断する。
 m2_df_default_size() {
 	local proj="verify-m2-df-$$" out rc=0
 	out="$(compose_run "$SCRATCH/compose-src-tmpfs-exec.yaml" "$proj" "file://$SELF_BARE_DIR" "$SELF_COMMIT" \
@@ -975,10 +819,7 @@ m2_df_default_size() {
 }
 measure_git M2 "tmpfs /src の既定サイズ (df -h /src、size= 未指定)" m2_df_default_size
 
-# ビルド成果物を /out に出す構成での /src + /out 合計 RAM 使用量。install
-# 後の使用量を du -sh で見る。tmpfs 上の使用量はほぼそのまま RAM 使用量に
-# 相当する (実ディスクを介さないため) が、正確な RSS ではなく du の近似値
-# であることに注意。
+# /src + /out 合計の RAM 使用量。tmpfs の使用量はほぼそのまま RAM 使用量に相当するが、正確な RSS ではなく du の近似値。
 m2_ram_usage() {
 	local proj="verify-m2-ram-$$" rc=0 out
 	out="$(compose_run "$SCRATCH/compose-src-tmpfs-exec.yaml" "$proj" "file://$SELF_BARE_DIR" "$SELF_COMMIT" \
@@ -996,105 +837,55 @@ measure_git M2 "/src + /out 合計 RAM 使用量 (du -sh、pnpm install 後)" m2
 
 
 # =============================================================================
-# M9: pnpm store の置き場所 (CI 4 回目で発覚)
+# M9: pnpm store の置き場所 (README「pnpm の store」)
 #
-# CI 4 回目、read_only: true + tmpfs /src 構成で `pnpm install
-# --frozen-lockfile` が `[ENOENT] ENOENT: no such file or directory,
-# mkdir '/usr/local/share/pnpm/store'` で落ちた。イメージが
-# ENV PNPM_HOME=/usr/local/share/pnpm を設定しており、pnpm の store は
-# 既定で $PNPM_HOME/store。read_only 下ではそこを作れない。store を
-# 書ける tmpfs へ逃がす必要があるが、置き場所に 2 案ある:
+# read_only: true + tmpfs /src 構成では、イメージの ENV PNPM_HOME=/usr/local/share/pnpm
+# による既定 store ($PNPM_HOME/store) を作れず、`pnpm install --frozen-lockfile` が
+# `[ENOENT] ... mkdir '/usr/local/share/pnpm/store'` で落ちる。置き場所の 2 案:
 #
-#   案 A: $HOME 配下 (/home/node/.local/share/pnpm/store)。/home/node は
-#         /src とは別の tmpfs マウントになる。pnpm は store から
-#         node_modules へハードリンクを張るが、マウントを跨ぐとハード
-#         リンクは張れず copy にフォールバックするはずで、RAM を二重に
-#         食う可能性がある (未確認、ここでの測定対象そのもの)。
-#   案 B: /src 配下 (/src/.pnpm-store)。node_modules と同一 tmpfs
-#         マウントになるのでハードリンクが効くはず。ただし working tree
-#         の中に store を置くことになる。
+#   案 A: $HOME 配下 (/home/node/.local/share/pnpm/store)。/src とは別の tmpfs
+#         マウントになり、ハードリンクがマウントを跨げず copy にフォールバックして
+#         RAM を二重に食う。
+#   案 B: /src 配下 (/src/.pnpm-store)。node_modules と同一 tmpfs なのでハードリンク
+#         が効く。working tree の中に store を置くことになる。
 #
-# どちらも tmpfs なので run をまたいだキャッシュは無い (毎回全依存を
-# 再ダウンロードする)。git clean -xdff は entrypoint 内で checkout 直後に
-# 走り、pnpm install はその後なので、案 B でも同一 run 内で store が
-# checkout の副作用で消えることはない。
+# どちらも tmpfs なので run をまたいだキャッシュは無い。git clean -xdff は entrypoint
+# 内で checkout 直後に走り、pnpm install はその後なので、案 B でも同一 run 内で
+# store が消えることはない。
 #
-# 合わせて、store-dir をイメージに焼き込む方法 (実運用でのデフォルト
-# 変更手段) も確認する: コンテナ内で環境変数 (npm_config_store_dir) を
-# 与えるだけで store-dir が変わるかを見る (M9-c、pnpm install は走らせない
-# ので GIT_REPO 不要)。
+# M9-a / M9-b は、依存の解決とリンクは成功したのに後続の prepare スクリプトの
+# `tsup` が `sh: 1: tsup: Permission denied` / rc=126 で落ちた。store の場所と無関係に
+# 出たので、原因は docker の tmpfs に既定で付く noexec (tmpfs 上の node_modules/.bin
+# の実行ファイルだけが影響を受ける。git は /usr/bin にあるので影響しない) という
+# 仮説を立て、M9-d で直接確認した:
+#   - exec を明示しない /src tmpfs (compose-src-tmpfs.yaml と同じ uid=,gid=,mode= 形)
+#     で、mount 出力に noexec が付き、自作の実行ファイルが動かないか
+#   - `exec` を明示した /src tmpfs (compose-src-tmpfs-exec.yaml) で同じ 2 点がどう
+#     変わるか
+#   - /run /tmp /out /home/node の mount 出力も併せて出し、noexec の付き方を横並びで見る
+# M9-e は案 B (store-dir=/src/.pnpm-store) を exec 付き tmpfs で測り直し、
+# `pnpm install --frozen-lockfile` が prepare スクリプト (tsup build) まで完走する
+# かを見る。M9-b は exec を付ける前後の比較のため残す。M9-a は RAM が倍という結論が
+# 出ているので測り直さない。M9-c は環境変数 (npm_config_store_dir) を与えるだけで
+# store-dir が変わるかを見る (pnpm install は走らせない)。
 #
-# CI 5 回目の追記: M9-a / M9-b とも「依存の解決とリンクは成功 (added 174,
-# done) したが、後続の prepare スクリプト (packages/enclave-env の
-# `tsup` 実行) が `sh: 1: tsup: Permission denied` / rc=126 で落ちる」と
-# いう同一の症状で終わった。store の場所 (案A/案B) と無関係に同じ症状が
-# 出ていることから、原因は「/src の tmpfs マウントに既定で付く noexec」が
-# 濃厚 (docker の tmpfs は既定で rw,nosuid,nodev,noexec)。noexec マウント
-# 上の実行ファイルを exec すると EACCES になり、シェルは "Permission
-# denied" と報告する — 症状と一致する。M2 で git 操作が通ったのは git が
-# /usr/bin (イメージのルート fs、noexec の影響を受けない) にあるためで、
-# 影響を受けるのは node_modules/.bin のように tmpfs 上に置かれた実行
-# ファイルだけ、という仮説を立てている。
-#
-# この仮説を推測のまま対処するのではなく、M9-d で直接確認する:
-#   - exec オプションを明示しない現状の /src tmpfs (compose-src-tmpfs.yaml
-#     と同じ uid=,gid=,mode= 形) で mount 出力に noexec が実際に付くか、
-#     自作の実行ファイルが動くか
-#   - `exec` を明示した /src tmpfs (compose-src-tmpfs-exec.yaml) で同じ
-#     2 点がどう変わるか
-#   - /run /tmp /out /home/node の mount 出力も併せて出し、noexec の
-#     付き方を横並びで見る
-# そのうえで M9-e が、採用済みの案 B (store-dir=/src/.pnpm-store) を
-# exec 付き tmpfs で測り直し、`pnpm install --frozen-lockfile` が
-# prepare スクリプト (tsup build) まで完走するかを見る。M9-b はそのまま
-# 残す (exec を付ける前後の比較のため)。M9-a は RAM が倍という結論が
-# 既に出ているため exec 付きでは測り直さない。
-#
-# 全て MEASURE。pass/fail 判定はしない。1 ケースあたり pnpm install が
-# 走るため、M9-a / M9-b / M9-e の 3 ケースに絞る (M9-c は store path の
-# 確認のみ、M9-d は mount と自作スクリプトの実行確認のみで、どちらも
-# pnpm install を走らせない)。
-#
-# 推測 (docker が無い環境のため未実行・未確認):
-#   - `pnpm store path --store-dir <dir>` のようにサブコマンドの後ろに
-#     --store-dir を置いても pnpm に受理されるはず、という前提で書いて
-#     いる (他の pnpm グローバルオプションと同様のパーサ挙動を想定)。
-#   - マウントを跨ぐハードリンク失敗時に pnpm が warn/info を出すという
-#     前提で、pnpm install の出力から cross-device/EXDEV/hardlink を含む
-#     行を拾っている。実際にそのような行が出るかは未確認。
-#   - docker run/compose の `--tmpfs path:opts` / `tmpfs: [path:opts]` は
-#     size= や mode= と同様に `exec` / `noexec` もカーネルの tmpfs マウント
-#     オプションとしてそのまま透過するはず、という前提で M9-d /
-#     compose-src-tmpfs-exec.yaml を書いている。ただし「ユーザーが
-#     uid=/gid=/mode= だけを指定したとき、docker 既定の noexec がそのまま
-#     残るのか、何らかの理由で置き換わるのか」は未確認 — これが M9-d で
-#     直接確認したい点そのものであり、確認できるまでは仮説にとどまる。
-#   - `pnpm config set store-dir <dir> --global` が書き込むファイルの
-#     場所を `pnpm config list` / `--location` でどこまで表示できるかは
-#     pnpm 側のフラグ対応を未確認のまま書いている (M9-c の追加測定)。
-#     read_only 下では書き込み自体が失敗する可能性が高く、その場合は
-#     エラー出力をそのまま記録する。
+# 全て MEASURE で、pass/fail は判定しない。1 ケースあたり pnpm install が走るので、
+# pnpm install を走らせるのは M9-a / M9-b / M9-e の 3 ケースに絞っている。
 # =============================================================================
 echo
 echo "=== M9: pnpm store の置き場所 ==="
 
-# M9-d: CI 5 回目の rc=126 (tsup: Permission denied) が「/src の tmpfs に
-# 既定で付く noexec」によるものかを直接確認する。pnpm install は走らせず
-# (docker run と mount / 自作スクリプトの実行確認だけなので軽い)、bare
-# repo も使わないので measure_git ではなく measure を使う。
+# M9-d: rc=126 (tsup: Permission denied) が「/src の tmpfs に既定で付く noexec」
+# によるものかを直接確認する。pnpm install は走らせず (docker run と mount / 自作
+# スクリプトの実行確認だけ)、bare repo も使わないので measure_git ではなく measure。
 #
-# 2 つの docker run を 1 つの measure() 呼び出しにまとめて出す (m1_home_
-# worldwritable と同じスタイル)。前段の docker run が何らかの理由で
-# 非ゼロ終了しても後段が実行されるよう、それぞれを `|| true` で個別に
-# 保護する — 呼び出し元の測定表示 (MEAS_LOG) に片方だけ載って比較不能に
-# なるのを避けるため。ただし通常は両方とも docker run 自体は 0 終了する
-# はず: 内側の sh -c は `set -e` を使わず、自作スクリプトの実行が失敗
-# (permission denied) しても最後の `echo "rc=$?"` まで到達してそこで
-# 正常終了するため (m9a/m9b と同じ考え方)。
+# 2 つの docker run を 1 つの measure() 呼び出しにまとめて出す (m1_home_worldwritable
+# と同じスタイル)。前段が非ゼロ終了しても後段が実行されるよう、それぞれを `|| true`
+# で保護する。測定表示 (MEAS_LOG) に片方だけ載って比較不能になるのを避けるため。
+# 通常は内側の sh -c が `set -e` を使わず、自作スクリプトの実行が失敗しても最後の
+# `echo "rc=$?"` まで到達するので、docker run 自体は 0 終了する。
 #
-# SC2016: sh -c '...' 内の $ は意図的に単引用符でエスケープしている。
-# コンテナ内の sh に渡して評価させたい文字列であって、このスクリプト
-# 自身のシェルで展開させたいものではないため。
+# SC2016: sh -c '...' 内の $ はコンテナ内の sh に評価させるので単引用符で囲んでいる。
 m9d_tmpfs_exec_diagnosis() {
 	echo "=== (1) 現状形: /src:uid=1000,gid=1000,mode=0755 (exec 明示なし。compose-src-tmpfs.yaml と同じ形) ==="
 	# shellcheck disable=SC2016
@@ -1139,21 +930,16 @@ m9d_tmpfs_exec_diagnosis() {
 }
 measure M9 "M9-d: /src tmpfs の noexec 実測 (mount 出力 + 自作実行ファイル。exec 明示なし vs あり)" m9d_tmpfs_exec_diagnosis
 
-# m9a_pnpm_case / m9b_pnpm_case は意図的にほぼ同じ内容 (STORE_DIR と
-# それに伴う注記だけが違う)。M9-a と M9-b の出力を同じ形式で比較できる
-# ことがこの測定の目的なので、共通ヘルパへ括り出さず並べて書く (M1 の
-# raw 版 / uid= 版、M6 の named volume 版 / tmpfs 版と同じ書き方)。
+# m9a_pnpm_case / m9b_pnpm_case は意図的にほぼ同じ内容 (STORE_DIR とそれに伴う注記
+# だけが違う)。M9-a と M9-b の出力を同じ形式で比較できることが目的なので、共通
+# ヘルパへ括り出さず並べて書く。
 #
-# 各ケースの出力は測定表示 (MEAS_LOG) に載せると同時に、$SCRATCH 配下の
-# ファイルにも書き出す。m9_summary (このセクション末尾) がそのファイルを
-# 読んで 3 ケース比較のまとめ行を組み立てる。pnpm install をもう一度
-# 走らせて二重に時間を食わないための工夫 (measure() は command
-# substitution 経由でサブシェル実行になり、シェル変数はサブシェルを
-# 抜けると消えるが、ファイルへの書き込みは残る)。
+# 各ケースの出力は測定表示 (MEAS_LOG) に載せると同時に、$SCRATCH 配下のファイルにも
+# 書き出す。m9_summary がそのファイルを読んで比較のまとめ行を組み立てるので、pnpm
+# install を二度走らせずに済む (measure() はサブシェル実行でシェル変数は残らないが、
+# ファイルへの書き込みは残る)。
 #
-# SC2016: 各ケースの sh -c '...' 内の $ は意図的にすべて単引用符で
-# エスケープしている。この文字列はコンテナ内の sh に渡され、そちら側で
-# 評価させたいため (このスクリプト自身のシェルではない)。
+# SC2016: 各ケースの sh -c '...' 内の $ はコンテナ内の sh に評価させる。
 
 m9a_pnpm_case() {
 	local proj="verify-m9-a-$$" out rc=0
@@ -1283,23 +1069,15 @@ m9b_pnpm_case() {
 }
 measure_git M9 "M9-b 案B: store-dir=/src/.pnpm-store (/src と同一 tmpfs マウント)" m9b_pnpm_case
 
-# M9-e: 採用済みの案 B (store-dir=/src/.pnpm-store) を、/src の tmpfs に
-# `exec` を明示した compose-src-tmpfs-exec.yaml で測り直す。M9-b の内容を
-# ほぼそのまま踏襲しつつ (STORE_DIR は同じ /src/.pnpm-store)、追加で
-# 「/src 上に置かれた実行ファイルが実際に exec できるか」を確認する。
-# 判定材料は node_modules/.bin の実体を 1 つ実行し、その終了コードを見る
-# こと。noexec のマウント上の実行ファイルを exec すると EACCES になり、
-# シェルは "Permission denied" と報告して rc=126 を返す — そこを名指しで
-# 見る。
+# M9-e: 採用済みの案 B (store-dir=/src/.pnpm-store) を、/src の tmpfs に `exec` を
+# 明示した compose-src-tmpfs-exec.yaml で測り直す。M9-b をほぼ踏襲しつつ (STORE_DIR
+# は同じ)、「/src 上に置かれた実行ファイルが実際に exec できるか」を直接聞く。
+# node_modules/.bin の実体を 1 つ実行してその終了コードを見る: noexec のマウント上
+# の実行ファイルは EACCES になり、シェルは "Permission denied" と報告して rc=126 を
+# 返す。prepare スクリプトの生成物の有無のような間接的な問いは、測定対象が消えると
+# 「NO」を返し続けるので使わない。
 #
-# 以前の判定材料は workspace 内のパッケージが持つ prepare スクリプト
-# (tsup build) の生成物の有無だったが、そのパッケージを廃止した時点で
-# 成立しなくなった (workspace に build/prepare を持つパッケージはもう
-# 無い)。測定対象が消えたことを理由に「NO」を返し続ける測定は、測定が
-# 無いより悪いので、間接的な問い (prepare が走ったか) をやめて直接聞く
-# 形に差し替えた。
-#
-# SC2016: sh -c '...' 内の $ は意図的に単引用符でエスケープしている。
+# SC2016: sh -c '...' 内の $ はコンテナ内の sh に評価させる。
 m9e_pnpm_case_exec() {
 	local proj="verify-m9-e-$$" out rc=0
 	# shellcheck disable=SC2016
@@ -1391,22 +1169,14 @@ m9e_pnpm_case_exec() {
 }
 measure_git M9 "M9-e 案B + exec 明示: store-dir=/src/.pnpm-store、/src tmpfs に exec を付けた場合 (node_modules/.bin の実行確認込み)" m9e_pnpm_case_exec
 
-# M9-c: store-dir をイメージに焼く方法の確認。pnpm install は走らせない
-# (store path の確認だけで十分、とのタスク指示のとおり)。GIT_REPO/GIT_REF
-# も bare repo fetch も使わないので、bare repo 到達性 (HARNESS_GIT_OK) と
-# 無関係 — measure_git ではなく measure を使う。
+# M9-c: store-dir を環境変数で変えられるか。pnpm install は走らせず (store path の
+# 確認だけ)、bare repo も使わないので measure_git ではなく measure を使う。
 #
-# CI 5 回目の不具合: 元の実装は cwd を変えないまま `pnpm store path` を
-# 実行しており、cwd は docker のデフォルト (イメージの WORKDIR 未設定=
-# ルート `/`。root:root 755 で uid 1000 からは書けない) のままだった。
-# `pnpm store path` は cwd にテンポラリファイルを作って書き込み可否を
-# 確かめる実装になっており、これが EACCES で落ちて `M9_C_CHANGED=YES` が
-# 誤判定されていた (両方エラーなのに文字列比較で「変わった」と誤認)。
-# `-w /tmp` で cwd を書ける場所 (このコンテナは --read-only を付けず
-# 素のまま起動しているため、イメージ既定の /tmp は通常 1777 で書ける) に
-# 変え、両方の実行が実際にエラーなく完走したことを確認したうえで比較する。
-# 片方でもエラーが残っていれば UNKNOWN として記録し、YES/NO のどちらとも
-# 誤って報告しない。
+# `-w /tmp` で cwd を書ける場所に変える: `pnpm store path` は cwd にテンポラリ
+# ファイルを作って書き込み可否を確かめるが、docker の既定 cwd (WORKDIR 未設定の `/`) は
+# root:root 755 で uid 1000 からは書けず、EACCES で落ちる。両方がエラーのまま文字列
+# 比較すると「変わった」と誤判定するので、両方がエラーなく完走したことを確認して
+# から比較し、片方でもエラーが残れば UNKNOWN として記録する。
 m9c_store_dir_env() {
 	local out
 	# shellcheck disable=SC2016
@@ -1434,10 +1204,6 @@ m9c_store_dir_env() {
 			echo
 			echo "--- 追加測定: PNPM_HOME を変えず、pnpm config set store-dir --global の書き込み先 ---"
 			echo "--- (read_only ではないコンテナだが、PNPM_HOME=/usr/local/share/pnpm はイメージのルート fs 上にあり、コンテナ起動時に書き込み権限が広げられていなければ失敗しうる。設定ファイルの実際の置き場所は pnpm のバージョン依存のため、ここではコマンドの成否と出力をそのまま記録するにとどめる) ---"
-			# 推測: pnpm config set/list の --global / --location まわりの
-			# 挙動は pnpm 9.x 系のドキュメントを基に書いているが、この
-			# イメージに入っている pnpm の実バージョンでの挙動は docker が
-			# 無いこの環境では確認できていない。
 			if set_out=$(pnpm config set store-dir /home/node/.local/share/pnpm/store --global 2>&1); then
 				echo "$set_out"
 				echo "--- pnpm config list --global (設定がどこに反映されたか) ---"
@@ -1456,18 +1222,15 @@ m9c_store_dir_env() {
 }
 measure M9 "M9-c: 環境変数 npm_config_store_dir だけで pnpm store path / config get store-dir が変わるか (cwd=/tmp に修正。pnpm install は走らせない)" m9c_store_dir_env
 
-# M9 まとめ: M9-a / M9-b / M9-c の出力ファイル ($SCRATCH/m9{a,b,c}-output.txt。
-# 上の 3 関数が pnpm install を再実行せず書き出したもの) を読み、一目で
-# 比較できる 3 行にする。A と B の「合計」は二重計上を避けて計算する:
-# 案 A は store が /src とは別マウントなので store+/src+/out を単純合算、
-# 案 B は store が /src の中にあり /src の du に既に含まれているので
-# /src+/out だけを合算する (store の値自体は比較用に別途表示する)。
+# M9 まとめ: M9-a / M9-b / M9-c の出力ファイル ($SCRATCH/m9{a,b,c}-output.txt) を
+# 読み、一目で比較できる 3 行にする。A と B の「合計」は二重計上を避ける: 案 A は
+# store が /src とは別マウントなので store+/src+/out を合算し、案 B は store が
+# /src の中にあり du に既に含まれているので /src+/out だけを合算する (store の値
+# 自体は比較用に別途表示する)。
 #
-# M9-d (mount/自作スクリプトの実行確認) と M9-e (exec 付き案B) はこの
-# まとめには含めない — d は pnpm install を伴わず a/b/e と同じ形式の
-# フィールドを持たないため、e は「exec を付けた後」を一つ増やすと
-# a/b の 2 行比較という元の設計が崩れるため。d/e はそれぞれの
-# measure() 呼び出しの出力をそのまま参照する。
+# M9-d と M9-e は含めない。d は pnpm install を伴わず a/b/e と同じフィールドを
+# 持たず、e を足すと a/b の 2 行比較が崩れるため。それぞれの measure() の出力を
+# そのまま参照する。
 m9_summary() {
 	to_int() { case "$1" in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
 	kb_to_human() {
@@ -1508,8 +1271,7 @@ m9_summary() {
 		b_linked="$(field "$b_file" M9_LINKED)"
 		b_totalf="$(field "$b_file" M9_TOTALF)"
 		b_elapsed="$(field "$b_file" M9_ELAPSED)"
-		# store は /src の中にあるため /src の値に既に含まれる。合計へ
-		# 二重に足さない (store 単体の値は比較用として別に表示するのみ)。
+		# store は /src の中にあるので /src の値に既に含まれる。合計へ二重に足さない。
 		b_total_kb=$((b_src_kb + b_out_kb))
 		b_line="$(printf 'B(同tmpfs) rc=%s store=%s(/srcの値に含まれる) /src=%s(node_modules+store込) 合計=%s(/src+/out。storeは/srcに含まれるため加算しない) hardlink=%s/%s 所要=%ss' \
 			"${b_rc:-?}" "$(kb_to_human "$b_store_kb")" "$(kb_to_human "$b_src_kb")" "$(kb_to_human "$b_total_kb")" \
@@ -1532,101 +1294,56 @@ m9_summary() {
 		c_line="c: SKIPPED (M9-c 未実行)"
 	fi
 
-	# a_line / b_line / c_line は各分岐の中で既に "A(別tmpfs) rc=…" /
-	# "B(同tmpfs) rc=…" / "c: …" の接頭辞を含めて組み立て済みなので、
-	# ここでは接頭辞を重ねず並べるだけにする。
+	# a_line / b_line / c_line は各分岐で接頭辞込みに組み立て済みなので、重ねず並べるだけにする。
 	printf '%s\n%s\n%s' "$a_line" "$b_line" "$c_line"
 }
 measure M9 "3 ケースのまとめ (A/B の合計は二重計上を避けて計算。詳細は各ケースの出力を参照)" m9_summary
 
 
 # =============================================================================
-# M10: prod で store-dir を既定にする手段 (最後の測定)
+# M10: prod で store-dir を既定にする手段
 #
-# read_only: true + tmpfs /src (exec 付き) で prod を動かし、pnpm store を
-# /src/.pnpm-store (node_modules と同一 tmpfs) に置くことが M9 で確定した
-# (ハードリンクが効き、RAM が案 A の半分になる)。残る問題は「store-dir を
-# どうやって prod で既定にするか」— `pnpm install --store-dir <path>` の
-# フラグは効くが (M9-b / M9-e で確認済み)、これを compose ファイルや
-# entrypoint に焼くのはこのタスクのスコープ外 (host-tools/compose.prod.yaml /
-# Dockerfile / prod-entrypoint.sh は変更しない)。設定ファイル側で既定化
-# できないかを、フラグを一切渡さずに確認する。
+# store を /src/.pnpm-store (node_modules と同一 tmpfs) に置くことは M9 で確定して
+# いる。ここでは、フラグを一切渡さずに設定ファイル側で store-dir を既定化できるかを
+# 測る。既に分かっていること (M9-c): 環境変数 npm_config_store_dir は効かず、
+# `pnpm config set store-dir <path> --global` は効く (read_only + tmpfs /src の
+# 組み合わせでは未検証だった)。
 #
-# 既に判明していること (M9-c):
-#   - 環境変数 npm_config_store_dir は効かない (store path が変わらなかった)
-#   - `pnpm config set store-dir <path> --global` は効く (`pnpm config list
-#     --global` に反映された。ただし M9-c はこのイメージの PNPM_HOME 配下
-#     ルート fs への書き込みで検証しており、read_only + tmpfs /src の
-#     組み合わせでは未検証)
+# $HOME (/home/node) が tmpfs で read_only 下でも書けることを使う 3 つの手段
+# (M10-a/b/c) と、効いた手段で --store-dir フラグなしの install が完走するか
+# (M10-d) を測る。compose-src-tmpfs-exec.yaml (M9-d/e と同じファイル) を使う。
+# 狙いの値は /src/.pnpm-store/v11 (`pnpm store path` は store-dir 直下に v11 を付けて
+# 返す。既定のままなら /usr/local/share/pnpm/store/v11)。
 #
-# ここで測るのは、$HOME (/home/node) が tmpfs で read_only 下でも書ける、
-# という性質を使って prod だけに効かせる 3 つの手段 (M10-a/b/c) と、実際に
-# 効いた手段で --store-dir フラグなしの install が完走するか (M10-d)。
-# compose-src-tmpfs-exec.yaml (/src が tmpfs + exec、read_only: true。M9-d/e
-# で使ったのと同じファイル) を使う。狙いの値は /src/.pnpm-store/v11
-# (pnpm store path は store-dir 直下に v11 を付けて返す。既定のままなら
-# PNPM_HOME=/usr/local/share/pnpm を使うので /usr/local/share/pnpm/store/v11 —
-# M9-c の実測どおり)。
+# 全て MEASURE で、pass/fail は判定しない。pnpm install が走るのは M10-d の 1 ケース
+# だけ (M10-a/b/c は `pnpm store path` / `pnpm config get` / `pnpm config set` を
+# 見るだけ)。
 #
-# 全て MEASURE。pass/fail 判定はしない。pnpm install が走るのは M10-d の
-# 1 ケースだけに絞る (M10-a/b/c は `pnpm store path` / `pnpm config get` /
-# `pnpm config set` を見るだけで、いずれも install より遥かに軽い)。
+# M10-a と M10-b は必ず別々のコンテナで実行する。同じコンテナで両方書くと、
+# `pnpm store path` が変わった原因が $HOME/.npmrc と $HOME/.config/pnpm/rc の
+# どちらか切り分けられない。compose_run() は呼ぶたびに新しいコンテナを起動する
+# ので、m10a/m10b/m10c/m10d を独立した関数にしておけば満たされる。
 #
-# M10-a と M10-b は必ず別々のコンテナで実行する: 同じコンテナで両方
-# 書いてしまうと、後で `pnpm store path` が変わった原因が $HOME/.npmrc と
-# $HOME/.config/pnpm/rc のどちらなのか切り分けられなくなるため。
-# compose_run() は呼び出すたびに新しいコンテナを起動するので、m10a/m10b/
-# m10c/m10d をそれぞれ独立した関数にしておけば自然にこの要求を満たす
-# (m9a/m9b/m9e と同じ考え方)。
-#
-# M10-d の「最初に効いた方法」の判定は、host 側 (このスクリプト自身) が
-# $SCRATCH/m10{a,b,c}-output.txt (m10a/m10b/m10c が pnpm install を再実行
-# せずに書き出したもの) を a → b → c の順で読み、最初に
-# `M10_?_EFFECTIVE=YES` が付いたものを採用する。採用した方法の識別子
-# (a/b/c) は `docker compose run -e M10D_METHOD=<method>` でコンテナへ渡し、
-# コンテナ内の sh 側で case 分岐させる — bash 側で prep コマンド文字列を
-# 組み立てて sh -c へ埋め込むよりも、GIT_REPO/GIT_REF 同様に環境変数で
-# 渡すほうが誤引用のリスクが無く、この節の他ケースと同じ「sh -c '...' は
-# 常に単引用符でまるごと囲む」書き方を崩さずに済む。三つとも NO
-# (あるいは preflight 失敗で出力ファイルが無い) だった場合は
+# M10-d が使う「最初に効いた方法」は、host 側が $SCRATCH/m10{a,b,c}-output.txt
+# (m10a/b/c が書き出したもの) を a → b → c の順で読み、最初に `M10_?_EFFECTIVE=YES`
+# が付いたものを採る。識別子 (a/b/c) は `docker compose run -e M10D_METHOD=<method>`
+# でコンテナへ渡し、sh 側で case 分岐する。bash 側で prep コマンド文字列を組み
+# 立てて sh -c へ埋め込むより誤引用のリスクが無く、「sh -c '...' は常に単引用符で
+# まるごと囲む」書き方を崩さずに済む。三つとも NO (または出力ファイルが無い) なら
 # `M10_D=SKIPPED (no working method)` を出し、install は走らせない。
 #
-# 推測 (docker が無い環境のため未実行・未確認):
-#   - $HOME はこのイメージ内で uid 1000 実行時に /home/node へ解決される、
-#     という前提で書いている。images/runtime-base/Dockerfile は ENV HOME=
-#     を明示していない (base image node が uid 1000 の "node" ユーザーを
-#     home /home/node で作っている想定に依存)。compose-src-tmpfs(-exec).yaml
-#     が /home/node へ tmpfs を割り当てているのもこの前提に沿っている
-#     (M9-a のコメント参照)。もし $HOME が実際には空/未設定だった場合、
-#     `$HOME/.npmrc` は `/.npmrc` に化けて read_only なルート fs への
-#     書き込みになり失敗するはずで、これはこれで観測結果として記録される
-#     (このため各ケースの冒頭で `echo "$HOME"` を出し、前提が崩れていた
-#     場合にすぐ分かるようにしている)。
-#   - `$HOME/.config/pnpm/rc` という設定ファイルの存在自体が未確認。pnpm
-#     のドキュメント上、npm 形式の .npmrc とは別に独自の rc ファイルを
-#     持つ可能性がある、というタスク指示の仮説をそのまま測定にしている。
-#     実際には存在しない (pnpm config get store-dir が反映しない) 可能性が
-#     高いことは織り込み済みで、その場合は M10_B_EFFECTIVE=NO がそのまま
-#     結果になる。
-#   - `pnpm config set store-dir <path>` (--global なし) が read_only 下で
-#     どのファイルに書こうとするかは pnpm のバージョン依存の実装詳細で
-#     あり未確認。$HOME/.npmrc と $HOME/.config/pnpm/rc の 2 箇所に加え、
-#     working_dir である /src 直下の npmrc (プロジェクトスコープ) も
-#     念のため見ておく (タスク指示の 2 箇所より広く見ているのは、書き先を
-#     取り違えて UNKNOWN と誤判定するのを避けるため)。
-#   - `docker compose run -e KEY=VALUE` でコンテナへ追加の環境変数を渡せる
-#     という前提で M10-d を書いている (compose run のドキュメント上の
-#     一般的な機能だが、このリポジトリの CI で使うバージョンでの実地
-#     確認はできていない)。
+# $HOME は uid 1000 実行時に /home/node へ解決される前提で書いている (Dockerfile は
+# ENV HOME= を明示せず、base image node が uid 1000 の node ユーザーを home
+# /home/node で作ることに依存する)。崩れていれば `$HOME/.npmrc` が `/.npmrc` に
+# 化けて read_only のルート fs への書き込みで失敗するので、各ケースの冒頭で
+# `echo "$HOME"` を出して前提が崩れたらすぐ分かるようにしている。
 # =============================================================================
 echo
 echo "=== M10: prod で store-dir を既定にする手段 ==="
 
 # M10-a: $HOME/.npmrc に store-dir= を書く。
 #
-# SC2016: sh -c '...' 内の $ は意図的に単引用符でエスケープしている。
-# コンテナ内の sh に渡して評価させたい文字列であって、このスクリプト
-# 自身のシェルで展開させたいものではないため。
+# SC2016: sh -c '...' 内の $ はコンテナ内の sh に評価させるので単引用符で囲んでいる。
 m10a_home_npmrc() {
 	local proj="verify-m10-a-$$" out rc=0
 	# shellcheck disable=SC2016
@@ -1658,9 +1375,8 @@ m10a_home_npmrc() {
 }
 measure_git M10 "M10-a: \$HOME/.npmrc に store-dir= を書き、フラグなしで pnpm store path が /src/.pnpm-store を指すか" m10a_home_npmrc
 
-# M10-b: $HOME/.config/pnpm/rc に store-dir= を書く。M10-a とは別コンテナ
-# (compose_run の呼び出しが別関数・別 project 名になっているので自然に
-# 満たされる。M9-a/M9-b と同じ考え方)。
+# M10-b: $HOME/.config/pnpm/rc に store-dir= を書く。M10-a とは別関数・別 project 名
+# なので別コンテナになる。
 #
 # SC2016: 上と同じ理由。
 m10b_pnpm_rc() {
@@ -1696,11 +1412,10 @@ m10b_pnpm_rc() {
 }
 measure_git M10 "M10-b: \$HOME/.config/pnpm/rc に store-dir= を書き、フラグなしで pnpm store path が /src/.pnpm-store を指すか (M10-a とは別コンテナ)" m10b_pnpm_rc
 
-# M10-c: `pnpm config set store-dir <path>` (--global なし) が read_only 下で
-# 成功するか、成功した場合どのファイルに書かれるかを見る。$HOME/.npmrc /
-# $HOME/.config/pnpm/rc に加え、working_dir (/src) 直下の npmrc も
-# 念のため確認する (どちらの想定にも当てはまらず UNKNOWN と誤判定するのを
-# 避けるため)。
+# M10-c: `pnpm config set store-dir <path>` (--global なし) が read_only 下で成功
+# するか、成功した場合どのファイルに書かれるかを見る。$HOME/.npmrc /
+# $HOME/.config/pnpm/rc に加え、working_dir (/src) 直下の npmrc も確認する (どの想定
+# にも当てはまらず UNKNOWN と誤判定するのを避けるため)。
 #
 # SC2016: 上と同じ理由。
 m10c_config_set() {
@@ -1725,14 +1440,14 @@ m10c_config_set() {
 			echo "--- ls -la /src/.npmrc (working_dir 直下。念のための追加確認) ---"
 			ls -la /src/.npmrc 2>&1
 
-			# CI 7 回目では上の候補 3 つがいずれも外れ、書き込み先が UNKNOWN の
-			# まま残った。read_only: true 下で rc=0 だった以上、書けるのは tmpfs
-			# のいずれか (/run /tmp /out /home/node /src) に限られる。候補の列挙を
-			# 続けるのをやめ、マーカーより新しいファイルを直接探す。
+			# 上の候補 3 つがいずれも外れ、書き込み先が UNKNOWN のまま残ることがある。
+			# read_only: true 下で rc=0 だった以上、書けるのは tmpfs のいずれか
+			# (/run /tmp /out /home/node /src) に限られるので、候補の列挙をやめ、
+			# マーカーより新しいファイルを直接探す。
 			#
-			# marker は set の「前」に作る必要があるが、この時点では既に実行済み
-			# なので、別の値でもう一度 set して前後の差分を取る。設定は最後の実行
-			# が勝つため、探索後に本来の値へ戻す。
+			# marker は set の「前」に作る必要があるが、この時点では既に実行済みなので、
+			# 別の値でもう一度 set して前後の差分を取る。設定は最後の実行が勝つため、
+			# 探索後に本来の値へ戻す。
 			echo "--- 書き込み先の探索: marker より新しいファイルを tmpfs 上から探す ---"
 			: > /tmp/.m10c-marker
 			pnpm config set store-dir /src/.pnpm-store-probe >/dev/null 2>&1 || true
@@ -1772,12 +1487,10 @@ m10c_config_set() {
 }
 measure_git M10 "M10-c: pnpm config set store-dir (--global なし) が read_only 下で成功するか、どこに書かれるか" m10c_config_set
 
-# m10_pick_method: M10-a/b/c が書き出した $SCRATCH/m10{a,b,c}-output.txt を
-# a → b → c の順で読み、最初に `M10_?_EFFECTIVE=YES` が付いたものの識別子
-# (a/b/c) を返す。どれも無ければ "none"。docker を呼ばない純粋な host 側の
-# 判定なので measure() を経由させず、m10d_install_case() から直接呼ぶ
-# (m9_summary の field() ヘルパーと同じ考え方で、$SCRATCH 配下の出力
-# ファイルをテキストとして読むだけ)。
+# m10_pick_method: M10-a/b/c が書き出した出力ファイルを a → b → c の順で読み、最初に
+# `M10_?_EFFECTIVE=YES` が付いたものの識別子を返す。どれも無ければ "none"。docker を
+# 呼ばない host 側の判定なので measure() を経由させず、m10d_install_case() から直接
+# 呼ぶ。
 m10_pick_method() {
 	if [ -f "$SCRATCH/m10a-output.txt" ] && grep -q '^M10_A_EFFECTIVE=YES$' "$SCRATCH/m10a-output.txt"; then
 		echo a
@@ -1791,15 +1504,9 @@ m10_pick_method() {
 }
 
 # M10-d: m10_pick_method() が選んだ方法で、--store-dir フラグなしの
-# `pnpm install --frozen-lockfile` が完走するかを見る。pnpm-lock.yaml を
-# 持つ実在のリポジトリが要るため、M10-a/b/c の TEST_BARE_DIR ではなく
-# M9 と同じ SELF_BARE_DIR (このリポジトリ自身) を使う。
-#
-# 採用した方法の識別子はコンテナへ環境変数 M10D_METHOD として渡し、
-# コンテナ内の sh 側で case 分岐させる (このファイル冒頭のコメント参照。
-# bash 側で prep コマンド文字列を組み立てて sh -c へ差し込むより、
-# GIT_REPO/GIT_REF と同じ「env 経由でコンテナへ渡す」やり方に揃えたほうが
-# 誤引用のリスクが無い)。
+# `pnpm install --frozen-lockfile` が完走するかを見る。pnpm-lock.yaml を持つ実在の
+# リポジトリが要るので、TEST_BARE_DIR ではなく M9 と同じ SELF_BARE_DIR を使う。
+# 識別子を環境変数 M10D_METHOD で渡す理由は M10 の節の冒頭のコメント。
 #
 # SC2016: 上と同じ理由。
 m10d_install_case() {
@@ -1852,10 +1559,9 @@ m10d_install_case() {
 }
 measure_git M10 "M10-d: 最初に効いた方法 (a→b→c の順) で --store-dir フラグなしの pnpm install --frozen-lockfile が完走するか" m10d_install_case
 
-# M10 まとめ: M10-a/b/c/d の出力ファイルを読み、タスク指示の書式
-# (a/b の YES/NO、c の書き込み先、d の rc/hardlink 比) で 1 ブロックに
-# まとめる。m9_summary と同じ考え方で、$SCRATCH 配下のファイルをテキスト
-# として読むだけの host 側処理なので measure_git ではなく measure を使う。
+# M10 まとめ: M10-a/b/c/d の出力ファイルを読み、a/b の YES/NO、c の書き込み先、d の
+# rc/hardlink 比を 1 ブロックにまとめる。ファイルをテキストとして読むだけの host 側
+# 処理なので measure_git ではなく measure を使う。
 m10_summary() {
 	field() { grep "^$2=" "$1" 2>/dev/null | tail -1 | cut -d= -f2-; }
 
@@ -1906,20 +1612,15 @@ measure M10 "4 ケースのまとめ (書式はタスク指示のとおり)" m10
 
 
 # =============================================================================
-# M3: dotenvx 2.x の環境変数注入 (最優先)
+# M3: dotenvx 2.x の環境変数注入
 #
-# dotenvx 2.0.0 は keyring 対応で run / config / get を
-# @dotenvx/primitives 由来の共有 resolver 経由へ付け替えている。shim
-# (shims/dotenvx) が依存する DOTENV_PRIVATE_KEY_* の env 注入経路が、
-# Dockerfile が焼く 2.x でも従来通り効くかを測る。
+# dotenvx 2.0.0 は keyring 対応で run / config / get を @dotenvx/primitives 由来の
+# 共有 resolver 経由へ付け替えている。shim (shims/dotenvx) が依存する
+# DOTENV_PRIVATE_KEY_* の env 注入経路が、Dockerfile が焼く 2.x でも効くかを測る。
 #
-# 推測: `dotenvx encrypt -f <file>` は既存の平文 KEY=value 行をその場で
-# 暗号化し、同じディレクトリの .env.keys に DOTENV_PRIVATE_KEY_<NAME>=…
-# を書き出す (NAME は -f のファイル名規約、.env.test → TEST)。同じ
-# ディレクトリで複数ファイルを encrypt すると .env.keys に複数行が
-# 積み上がる想定で M3-3 (複数鍵の同居) を組み立てている。この I/O 契約は
-# CHANGELOG 上は確認したが実行はしていないため、docker のあるホストでの
-# 初回実行時にここが崩れていないか出力を確認すること。
+# M3-3 (複数鍵の同居) は、`dotenvx encrypt -f <file>` が既存の平文 KEY=value 行を
+# その場で暗号化し、同じディレクトリの .env.keys に DOTENV_PRIVATE_KEY_<NAME>=… を
+# 積み上げる (NAME は -f のファイル名規約、.env.test → TEST) ことを前提にしている。
 # =============================================================================
 echo
 echo "=== M3: dotenvx 2.x の環境変数注入 ==="
@@ -1928,8 +1629,7 @@ echo "=== M3: dotenvx 2.x の環境変数注入 ==="
 m3_dotenvx_version() { docker run --rm "$IMG" /opt/tools/bin/dotenvx --version; }
 measure M3 "イメージ内の dotenvx の版" m3_dotenvx_version
 
-# 1. 環境変数 DOTENV_PRIVATE_KEY_TEST を直接与えて get / run が復号できるか
-#    (shim を経由しない、/opt/tools/bin の実体を直接呼ぶ)。
+# 1. 環境変数 DOTENV_PRIVATE_KEY_TEST を直接与えて get / run が復号できるか (shim を経由せず /opt/tools/bin の実体を直接呼ぶ)。
 m3_envvar() {
 	docker run --rm --user 1000:1000 -e HOME=/tmp "$IMG" sh -c '
 		set -e
@@ -1947,15 +1647,13 @@ m3_envvar() {
 }
 measure M3 "DOTENV_PRIVATE_KEY_TEST env var で get/run が復号できるか (shim 経由なし)" m3_envvar
 
-# 2. shim 経由 (/run/secrets/DOTENV_PRIVATE_KEY_TEST にファイルを置き、env は
-#    設定しない)。同時に、get 実行前後で ls -la が変わらない (ファイルを
-#    作らない) ことも確認する。
+# 2. shim 経由 (/run/secrets/DOTENV_PRIVATE_KEY_TEST にファイルを置き、env は設定
+#    しない)。get の前後で ls -la が変わらない (ファイルを作らない) ことも確認する。
 m3_shimfile() {
-	# バグ2: --tmpfs /run が無いと /run はイメージのルート fs 上の
-	# root:root 755 ディレクトリのままで、uid 1000 は mkdir /run/secrets
-	# できない (M1 が確定させた事実、素の tmpfs 既定 mode と同じ結果に
-	# なる)。uid=1000,gid=1000,mode=0755 の tmpfs を明示して初めて
-	# entrypoint 実運用時と同じ書き込み可能な /run/secrets になる。
+	# --tmpfs /run が無いと /run はイメージのルート fs 上の root:root 755 のままで、
+	# uid 1000 は mkdir /run/secrets できない (M1 が確定させた事実)。
+	# uid=1000,gid=1000,mode=0755 の tmpfs を明示して、実運用と同じ書き込み可能な
+	# /run/secrets にする。
 	docker run --rm --user 1000:1000 -e HOME=/tmp \
 		--tmpfs /run:uid=1000,gid=1000,mode=0755 \
 		"$IMG" sh -c '
@@ -1982,11 +1680,9 @@ m3_shimfile() {
 }
 measure M3 "shim 経由 (/run/secrets ファイル) で get が復号できるか + ファイル増加なしの確認" m3_shimfile
 
-# 3. 複数鍵の同居: _LOCAL と _TEST を同時に /run/secrets へ置き、-f .env.test
-#    で正しい鍵が選ばれるか (dev container で _LOCAL + _DEVELOPMENT が同居
-#    する想定と同型)。
+# 3. 複数鍵の同居: _LOCAL と _TEST を同時に /run/secrets へ置き、-f .env.test で正しい鍵が選ばれるか。
 m3_multikey() {
-	# バグ2: m3_shimfile と同じ理由で --tmpfs /run:uid=... を明示する。
+	# m3_shimfile と同じ理由で --tmpfs /run:uid=... を明示する。
 	docker run --rm --user 1000:1000 -e HOME=/tmp \
 		--tmpfs /run:uid=1000,gid=1000,mode=0755 \
 		"$IMG" sh -c '
@@ -2014,14 +1710,13 @@ measure M3 "DOTENV_PRIVATE_KEY_LOCAL + _TEST 同居時、-f .env.test が正し�
 # =============================================================================
 # M4: dotenvx 1.x で暗号化したファイルを 2.x が復号できるか
 #
-# 既存 4 repo は enclave-env の peer range ^1.63.0 下で運用中。runtime-base
-# は dotenvx 2.x (Dockerfile の DOTENVX_VERSION) を焼くため、1.x で暗号化された
-# .env.* が 2.x でそのまま読めるかが移行可否を左右する。
+# 既存 4 repo は enclave-env の peer range ^1.63.0 下で運用中で、runtime-base は
+# dotenvx 2.x (Dockerfile の DOTENVX_VERSION) を焼く。1.x で暗号化された .env.* が
+# 2.x でそのまま読めるかが移行可否を左右する。
 #
-# 暗号化はランナー側 (コンテナ外) で npx @dotenvx/dotenvx@1.75.1 を使って
-# 行う。ネットワークで npm レジストリから 1.75.1 を取得するため、CI /
-# macOS ホストともに Node.js (npx) と npm レジストリへの到達性が前提。
-# npx が無いホストでは SKIPPED として記録し、スクリプト自体は止めない。
+# 暗号化はコンテナ外で npx @dotenvx/dotenvx@1.75.1 を使って行うので、Node.js (npx)
+# と npm レジストリへの到達性が前提。npx が無いホストでは SKIPPED として記録し、
+# スクリプト自体は止めない。
 # =============================================================================
 echo
 echo "=== M4: dotenvx 1.x → 2.x 互換性 ==="
@@ -2068,21 +1763,18 @@ measure M4 "dotenvx 1.75.1 で暗号化したファイルを焼き込み版の 2
 # =============================================================================
 # M5: pnpm run 内側のローカル dotenvx に鍵が届くか
 #
-# `pnpm run <script>` は node_modules/.bin を PATH の先頭に積むため、
-# プロジェクトがローカルに dotenvx を持つと shim に勝つ。ここでは
-# ローカル dotenvx として /opt/tools/bin/dotenvx (shim の実体そのもの) を
-# node_modules/.bin へシンボリックリンクする。これは「ローカルにも実体の
-# dotenvx がある」状況を、npm レジストリからの追加インストールなしに
-# 再現するための代用であり、実運用でプロジェクトが devDependencies に
-# 持つ dotenvx とバイナリの出自は異なるが、PATH 解決とプロセス環境変数の
-# 継承という M5 が見たい性質そのものには影響しない。
+# `pnpm run <script>` は node_modules/.bin を PATH の先頭に積むので、プロジェクトが
+# ローカルに dotenvx を持つと shim に勝つ。ここではローカル dotenvx として
+# /opt/tools/bin/dotenvx (shim の実体そのもの) を node_modules/.bin へシンボリック
+# リンクする。npm レジストリからの追加インストールなしに「ローカルにも実体の
+# dotenvx がある」状況を再現する代用で、バイナリの出自は異なるが、PATH 解決と環境
+# 変数の継承という見たい性質には影響しない。
 # =============================================================================
 echo
 echo "=== M5: pnpm run 内側のローカル dotenvx への鍵到達 ==="
 
 m5_pnpm_local_dotenvx() {
-	# バグ2: ケース B が /run/secrets へ書き込む (shim 経由の鍵注入) ため、
-	# m3_shimfile と同じ理由で --tmpfs /run:uid=... を明示する。
+	# ケース B が /run/secrets へ書き込む (shim 経由の鍵注入) ため、m3_shimfile と同じ理由で --tmpfs /run:uid=... を明示する。
 	docker run --rm --user 1000:1000 \
 		--tmpfs /run:uid=1000,gid=1000,mode=0755 \
 		"$IMG" sh -c '
@@ -2124,11 +1816,10 @@ measure M5 "ケース A (直接 pnpm deploy、失敗が期待値) / ケース B 
 # =============================================================================
 # M6: N-1 / N-2 が tmpfs 化で消えることの確認
 #
-# named volume での再現と、tmpfs にした場合の消滅の両方を測る。M6 全体を
-# MEASURE として扱う理由: 「tmpfs にすれば N-1 / N-2 が構造的に消える」は
-# 設計上の予想であって、tmpfs の実装細部 (compose の run ごとに本当に
-# まっさらになるか等) に依存するため、ここで実際に踏んで確認しないと
-# 確定できない。
+# named volume での再現と、tmpfs にした場合の消滅の両方を測る。M6 全体を MEASURE
+# として扱うのは、「tmpfs にすれば N-1 / N-2 が構造的に消える」が tmpfs の実装細部
+# (compose の run ごとに本当にまっさらになるか等) に依存し、実際に踏まないと確定
+# できないため。
 # =============================================================================
 echo
 echo "=== M6: N-1 / N-2 と tmpfs 化 ==="
@@ -2136,22 +1827,18 @@ echo "=== M6: N-1 / N-2 と tmpfs 化 ==="
 # --- N-1: ref 汚染 --------------------------------------------------------------
 m6_n1_named_volume() {
 	local proj="verify-m6-n1-$$" rc1=0 rc2=0 out2
-	# --entrypoint (bugfix: tmpfs 自己検査の追加に伴う変更): 素の entrypoint は
-	# named volume の /src を検出して checkout 前に exit 1 するため、N-1 の
-	# 再現 (1st run で打ったタグが 2nd run に残っているか) に到達できない。
-	# ここで残したいのは「named volume だと穴が残る」ことの実測記録なので、
-	# 自己検査の対象パスだけを番兵へ差し替えたコピーを entrypoint に使う
-	# (詳細は setup の ENTRYPOINT_NO_TMPFS_CHECK のコメント。防壁自体が
-	# 効くことは A35 が別途 assert する)。
+	# --entrypoint: 素の entrypoint は named volume の /src を検出して checkout 前に
+	# exit 1 するため、N-1 の再現 (1st run で打ったタグが 2nd run に残るか) に到達
+	# できない。残したいのは「named volume だと穴が残る」ことの実測記録なので、自己
+	# 検査の対象パスだけを番兵へ差し替えたコピーを使う (ENTRYPOINT_NO_TMPFS_CHECK の
+	# コメント。防壁自体が効くことは A35 が別途 assert する)。
 	compose_run "$SCRATCH/compose-current.yaml" "$proj" "file://$TEST_BARE_DIR" "$TEST_COMMIT" \
 		--entrypoint "$ENTRYPOINT_NO_TMPFS_CHECK" \
 		-T --rm prod sh -c "git tag v9.9.9 $TEST_COMMIT2" <<<"FOO=bar" >/dev/null 2>&1 || rc1=$?
-	# PROD_ALLOW_MUTABLE_REF=1: この測定は
-	# GIT_REF にタグ (v9.9.9) を渡すことで成立するが、entrypoint は
-	# 完全な commit sha 以外を既定で拒否するため、ref 解決に一度も到達せず
-	# 「rc=1」だけが残る。tmpfs 側は期待どおりの rc に見えてしまうので質が悪い
-	# — 意図した経路を通らずに期待値と一致する、この記録が繰り返し踏んできた
-	# 偽の合格そのものである。脱出口を明示して tag 経路を実際に通す。
+	# PROD_ALLOW_MUTABLE_REF=1: この測定は GIT_REF にタグ (v9.9.9) を渡して成立するが、
+	# entrypoint は完全な commit sha 以外を既定で拒否するので、ref 解決に到達せず
+	# 「rc=1」だけが残る。tmpfs 側は期待どおりの rc に見えてしまう — 意図した経路を
+	# 通らずに期待値と一致する偽の合格になる。脱出口を明示して tag 経路を実際に通す。
 	# `-e` はコンテナの env に効く (compose ファイルの ${...} 補間とは別経路で、
 	# パース時点を過ぎていても間に合う)。
 	out2="$(compose_run "$SCRATCH/compose-current.yaml" "$proj" "file://$TEST_BARE_DIR" "v9.9.9" \
@@ -2169,16 +1856,13 @@ measure_git M6 "named volume 再利用: ref 汚染 (N-1) が再現するか" m6_
 
 m6_n1_tmpfs() {
 	local proj="verify-m6-n1-tmpfs-$$" rc1=0 rc2=0 out2
-	# bugfix: exec なしの compose-src-tmpfs.yaml だと prod-entrypoint.sh の
-	# /src noexec 自己検査で 1st run の checkout 前に落ち、この測定が見たい
-	# 「tag を打った後の 2nd run で state が消えているか」に到達できない。
-	# compose-src-tmpfs.yaml 自体は M9-a/M9-b 専用に残す (同ファイルのコメント
-	# 参照) ので、ここは exec 付きの compose-src-tmpfs-exec.yaml を使う。
+	# exec なしの compose-src-tmpfs.yaml だと /src noexec 自己検査で 1st run の checkout
+	# 前に落ち、「tag を打った後の 2nd run で state が消えているか」に到達できない。
+	# exec 付きの compose-src-tmpfs-exec.yaml を使う。
 	compose_run "$SCRATCH/compose-src-tmpfs-exec.yaml" "$proj" "file://$TEST_BARE_DIR" "$TEST_COMMIT" \
 		-T --rm prod sh -c "git tag v9.9.9 $TEST_COMMIT2" <<<"FOO=bar" >/dev/null 2>&1 || rc1=$?
-	# PROD_ALLOW_MUTABLE_REF=1: m6_n1_named_volume と同じ理由 (完全な sha を強制する
-	# ゲートを通さないと ref 解決に到達せず、この測定が N-1 を測れない)。tmpfs 側は
-	# 特に紛らわしい — ゲートで落ちても「rc=1」になり、期待値と一致して見える。
+	# PROD_ALLOW_MUTABLE_REF=1: m6_n1_named_volume と同じ理由。tmpfs 側は特に紛らわしく、
+	# ゲートで落ちても「rc=1」になって期待値と一致して見える。
 	out2="$(compose_run "$SCRATCH/compose-src-tmpfs-exec.yaml" "$proj" "file://$TEST_BARE_DIR" "v9.9.9" \
 		-e PROD_ALLOW_MUTABLE_REF=1 \
 		-T --rm prod cat file.txt <<<"FOO=bar" 2>&1)" || rc2=$?
@@ -2194,10 +1878,9 @@ measure_git M6 "tmpfs /src: ref 汚染 (N-1) が消えるか" m6_n1_tmpfs
 # --- N-2: .git/config 持続 (core.fsmonitor) --------------------------------------
 m6_n2_named_volume() {
 	local proj="verify-m6-n2-$$" rc1=0 rc2=0 out2
-	# --entrypoint: m6_n1_named_volume と同じ理由 (tmpfs 自己検査の迂回)。
-	# N-2 は「entrypoint 自身の fetch/checkout/reset/clean が仕込まれた
-	# fsmonitor を起動させるか」を見る測定なので、entrypoint を外す形での
-	# 迂回は採れない。
+	# --entrypoint: m6_n1_named_volume と同じ理由 (tmpfs 自己検査の迂回)。N-2 は
+	# entrypoint 自身の fetch/checkout/reset/clean が仕込まれた fsmonitor を起動させるかを
+	# 見るので、entrypoint を外す形では迂回できない。
 	compose_run "$SCRATCH/compose-current.yaml" "$proj" "file://$TEST_BARE_DIR" "$TEST_COMMIT" \
 		--entrypoint "$ENTRYPOINT_NO_TMPFS_CHECK" \
 		-T --rm prod git config core.fsmonitor 'sh -c "echo FSMONITOR_RAN >> /tmp/fsmonitor-marker; exit 1"' \
@@ -2213,8 +1896,7 @@ measure_git M6 "named volume 再利用: core.fsmonitor 持続 (N-2) が再現す
 
 m6_n2_tmpfs() {
 	local proj="verify-m6-n2-tmpfs-$$" rc1=0 rc2=0 out2
-	# bugfix: m6_n1_tmpfs と同じ理由で exec 付き compose-src-tmpfs-exec.yaml に
-	# 切り替える (compose-src-tmpfs.yaml は M9-a/M9-b 専用に残す)。
+	# m6_n1_tmpfs と同じ理由で exec 付きの compose-src-tmpfs-exec.yaml を使う。
 	compose_run "$SCRATCH/compose-src-tmpfs-exec.yaml" "$proj" "file://$TEST_BARE_DIR" "$TEST_COMMIT" \
 		-T --rm prod git config core.fsmonitor 'sh -c "echo FSMONITOR_RAN >> /tmp/fsmonitor-marker; exit 1"' \
 		<<<"FOO=bar" >/dev/null 2>&1 || rc1=$?
@@ -2227,10 +1909,9 @@ m6_n2_tmpfs() {
 }
 measure_git M6 "tmpfs /src: core.fsmonitor 持続 (N-2) が消えるか" m6_n2_tmpfs
 
-# credential.helper 経由の GH_TOKEN 窃取の試み。難しければ core.fsmonitor
-# だけでよいとタスク側の指示にあるとおり、ここでは試みた内容と結果を
-# そのまま記録する。file:// transport は認証を必要としないため、git が
-# そもそも credential.helper を呼ばない可能性が高いという仮説込みで見ること。
+# credential.helper 経由の GH_TOKEN 窃取の試み。file:// transport は認証を必要としない
+# ので、git がそもそも credential.helper を呼ばない可能性が高い。試みた内容と結果を
+# そのまま記録する。
 m6_n2_credential_helper() {
 	local proj="verify-m6-n2-cred-$$" rc1=0 rc2=0 out2
 	# --entrypoint: m6_n1_named_volume と同じ理由 (tmpfs 自己検査の迂回)。
@@ -2251,20 +1932,13 @@ measure_git M6 "named volume 再利用: credential.helper 経由の GH_TOKEN 窃
 
 # --- git: github.com の credential helper 固定 (実イメージでの確認) --------------
 #
-# git は credential helper を設定順に呼び、最初に資格情報を返した helper で解決を
-# 確定する。GIT_ASKPASS はどの helper も答えなかった場合のフォールバックでしかなく、
-# しかも VS Code は統合ターミナルの environ へ GIT_ASKPASS を注入して上書きしてくる。
-# そこでイメージは GIT_CONFIG_COUNT=2 を使い、スロット 0 の空値で github.com 向けに
-# 積まれた helper を全て捨て、スロット 1 で自前の helper を絶対パスで積み直している。
+# 仕組みは Dockerfile の ENV GIT_CONFIG_COUNT の直上。打ち消しと積み直しのロジック
+# そのものは tests/git-credential.test.sh が docker なしで見ている。ここで見るのは
+# 「実際にビルドされたイメージの ENV にそれが載っていて、実効値が自前 helper 1 本に
+# なっているか」で、ENV 行が消えたり別のレイヤで上書きされたりしたら落ちる。VS Code が
+# 書くのと同じ形 (global の generic な helper) をコンテナ内で再現してから確認する。
 #
-# 打ち消しと積み直しのロジックそのものは tests/git-credential.test.sh が docker なしで
-# 見ている。ここで見るのは「実際にビルドされたイメージの ENV にそれが載っていて、
-# 実効値が自前 helper 1 本になっているか」で、Dockerfile の ENV 行が消えたり別の
-# レイヤで上書きされたりしたらここで落ちる。VS Code が書くのと同じ形 (global の
-# generic な helper) をコンテナ内で再現してから確認する。
-#
-# shellcheck disable=SC2016 # $(...) と "$..." はこのスクリプトではなくコンテナ
-# 内の sh に評価させる。
+# shellcheck disable=SC2016 # $(...) と "$..." はコンテナ内の sh に評価させる。
 m6_credential_reset() {
 	docker run --rm --user 1000:1000 -e HOME=/tmp "$IMG" sh -c '
 		printf "#!/bin/sh\nexit 0\n" > /tmp/vscode-helper.sh
@@ -2292,10 +1966,10 @@ a6_credential_reset() {
 assert M6 "github.com の helper が自前 1 本になり、否定対照 (ENV なし) と他ホストでは VS Code 相当が残る" a6_credential_reset
 
 # トークンが無いときに helper が連鎖ごと止めること。helper が「答えない」だけだと
-# git は次の helper や GIT_ASKPASS へフォールスルーして、そこで成功しうる。
-# prod container には /run/secrets/GH_TOKEN が無い状態で起動できるので、そのまま
-# `git credential fill` を流して quit=1 の効果を見る。GIT_ASKPASS には「答えて
-# しまう」ものを置き、それが呼ばれないことまで確かめる。
+# git は次の helper や GIT_ASKPASS へフォールスルーして、そこで成功しうる。prod
+# container は /run/secrets/GH_TOKEN が無い状態で起動できるので、そのまま
+# `git credential fill` を流して quit=1 の効果を見る。GIT_ASKPASS には「答えてしまう」
+# ものを置き、それが呼ばれないことまで確かめる。
 #
 # shellcheck disable=SC2016 # 同上。
 a6_credential_quit() {
@@ -2313,10 +1987,10 @@ a6_credential_quit() {
 }
 assert M6 "GH_TOKEN 不在時、helper が quit=1 で連鎖を止め askpass へ落ちない" a6_credential_quit
 
-# 固定が黙って外れたときに気づける側 (git-auth-check) も、実イメージで
-# 「実効 helper のパスと、イメージ固定の生死を常に1行報告する」ことを見る。
-# イメージが焼く GIT_CONFIG_* が実際に効いていることを確認できる唯一の経路
-# でもあるため、GIT_CONFIG_* を落とした状態も併せて叩く。
+# 固定が黙って外れたときに気づける側 (git-auth-check) も、実イメージで「実効 helper の
+# パスと、イメージ固定の生死を常に1行報告する」ことを見る。イメージが焼く GIT_CONFIG_*
+# が実際に効いていることを確認できる唯一の経路でもあるので、GIT_CONFIG_* を落とした
+# 状態も併せて叩く。
 #
 # shellcheck disable=SC2016 # 同上。
 a6_auth_check() {
@@ -2336,22 +2010,16 @@ assert M6 "git-auth-check が実効 helper のパスと固定の生死を常に1
 
 # --- git 設定優先順位 ------------------------------------------------------------
 m6_hookspath_precedence() {
-	# バグ2: 元のコマンドは cwd を指定せずに `git config` を呼んでいた。
-	# docker_prod_run (docker run) は compose の working_dir: /src を経由
-	# しないため、exec された "$@" のカレントディレクトリはイメージの
-	# 既定 WORKDIR のままで /src ではなく、そこは git repo ではないので
-	# `fatal: not in a git directory` になっていた。`git -C /src` で
-	# 対象リポジトリを明示する。
+	# `git -C /src` で対象リポジトリを明示する。docker_prod_run (docker run) は compose の
+	# working_dir: /src を経由しないので、exec された "$@" のカレントディレクトリは
+	# イメージの既定 WORKDIR のままで、git repo ではない。
 	#
-	# 測りたいのは「/src/.git/config (local スコープ) に core.hooksPath を
-	# 書いたとき、イメージの /etc/gitconfig (system スコープ、A3 が
-	# /usr/local/share/git-hooks と確定させている) の値を上書きするか」。
-	# 実効値 (--get) と、どのスコープの値が並んでいるか (--show-origin
-	# --get-all) の両方を出力する。
+	# 測りたいのは「/src/.git/config (local スコープ) に core.hooksPath を書いたとき、
+	# イメージの /etc/gitconfig (system スコープ。A3 が /usr/local/share/git-hooks と
+	# 確定させている) の値を上書きするか」。実効値 (--get) と、どのスコープの値が
+	# 並んでいるか (--show-origin --get-all) の両方を出力する。
 	#
-	# SC2016: 単引用符は意図的。この $(...) はこのスクリプトのシェルではなく
-	# コンテナ内の sh に評価させる (docker_prod_run の第 4 引数以降はコンテナ
-	# 内で実行されるコマンド)。
+	# SC2016: 単引用符は意図的。この $(...) はコンテナ内の sh に評価させる。
 	# shellcheck disable=SC2016
 	docker_prod_run "file://$TEST_BARE_DIR" "$TEST_COMMIT" "FOO=bar" \
 		sh -c 'git -C /src config core.hooksPath /tmp/local-hooks &&
@@ -2364,35 +2032,30 @@ measure_git M6 "/src/.git/config の core.hooksPath がシステム設定 (/etc/
 # =============================================================================
 # M7: 匿名 volume の削除 (参考測定)
 #
-# /src は tmpfs にする方針が決まっているため実運用への影響は無いが、
-# 記録として測る。compose-anon.yaml は GIT_REPO / GIT_REF も
-# prod-entrypoint.sh も使わない最小構成 (匿名 volume ひとつだけを持つ)。
+# /src は tmpfs にすると決まっていて実運用への影響は無いが、記録として測る。
+# compose-anon.yaml は GIT_REPO / GIT_REF も prod-entrypoint.sh も使わない最小構成
+# (匿名 volume ひとつだけを持つ)。
 # =============================================================================
 echo
 echo "=== M7: 匿名 volume の削除 ==="
 
-# バグ4: 元の実装は「run 前後の volume 数」しか見ておらず、compose run
-# 自体が (mount 不備等で) 起動に失敗していた場合、「そもそも作られな
-# かった」のか「作られて --rm で消えた」のか出力から区別できなかった。
-# ここでは (1) compose-anon.yaml の entrypoint を sleep に差し替えて
-# run 中に観測できる時間を作り、(2) run 前後で volume 名の集合を diff
-# して「増えた名前」を特定し、(3) その名前が sleep 終了後に消えている
-# かを見る、という手順に直す。compose run 自体の rc も必ず記録する。
+# run 前後の volume 数だけを見ると、compose run が (mount 不備等で) 起動に失敗した
+# 場合に「作られなかった」のか「作られて --rm で消えた」のか区別できない。そこで
+# (1) compose-anon.yaml の entrypoint を sleep に差し替えて run 中に観測できる時間を
+# 作り、(2) run 前後で volume 名の集合を diff して「増えた名前」を特定し、(3) その
+# 名前が sleep 終了後に消えているかを見る。compose run 自体の rc も必ず記録する。
 m7_anon_volume_cleanup() {
 	local proj="verify-m7-$$" run_rc=0 cid stderr_file before_vols during_vols final_vols created tries
 	before_vols="$(docker volume ls -q | sort)"
 	stderr_file="$SCRATCH/m7-run-stderr-$$.log"
-	# compose-anon.yaml の既定 entrypoint (["true"]) は起動直後に終了する
-	# ため、-d の戻りを待つ頃には --rm で既に消えている可能性があり
-	# 「作られた」ことを観測できない。--entrypoint sleep で上書きして
-	# 観測用の時間を作る。docker compose run が -d + --rm の組み合わせを
-	# 受け付けること自体は未確認 (docker run 単体では受け付けられるはず、
-	# の推測)。標準出力 (コンテナ ID のみのはず) と標準エラー (警告等) を
-	# 混ぜない — 混ぜると $cid にコンテナ ID 以外の行が混入し、後段の
-	# `docker wait "$cid"` が壊れる。
+	# compose-anon.yaml の既定 entrypoint (["true"]) は起動直後に終了し、-d の戻りを
+	# 待つ頃には --rm で消えていて「作られた」ことを観測できない。--entrypoint sleep で
+	# 上書きして観測用の時間を作る。標準出力 (コンテナ ID) と標準エラー (警告等) は
+	# 混ぜない — 混ぜると $cid にコンテナ ID 以外の行が入り、後段の `docker wait "$cid"` が
+	# 壊れる。
 	#
-	# compose-anon.yaml は GIT_REPO / GIT_REF を参照しないので compose_run
-	# には空文字列を渡す (未使用の env var が渡るだけで無害)。
+	# compose-anon.yaml は GIT_REPO / GIT_REF を参照しないので compose_run には空文字列
+	# を渡す。
 	cid="$(compose_run "$SCRATCH/compose-anon.yaml" "$proj" "" "" \
 		-d --rm --entrypoint sleep prod 5 2>"$stderr_file")" || run_rc=$?
 	if [ "$run_rc" -ne 0 ]; then
@@ -2402,10 +2065,9 @@ m7_anon_volume_cleanup() {
 	fi
 	during_vols="$(docker volume ls -q | sort)"
 	created="$(comm -13 <(printf '%s\n' "$before_vols") <(printf '%s\n' "$during_vols") | head -1)"
-	# sleep 5 の終了 (= --rm がコンテナと専有 volume を片付けるはずの
-	# タイミング) を待つ。docker wait はプロセスの終了は待つが --rm の
-	# 後片付け完了までは保証しない可能性があるため (未確認・推測)、
-	# volume 消滅を数回ポーリングして確認する。
+	# sleep 5 の終了 (--rm がコンテナと専有 volume を片付けるタイミング) を待つ。
+	# docker wait は --rm の後片付け完了までは保証しない可能性があるので、volume 消滅を
+	# 数回ポーリングして確認する。
 	docker wait "$cid" >/dev/null 2>&1 || true
 	tries=0
 	while :; do
@@ -2431,15 +2093,13 @@ measure M7 "docker compose run --rm が匿名 volume を削除するか" m7_anon
 
 
 # =============================================================================
-# M8: 復号失敗を非ゼロ終了にする手段があるか (バグ3 対応、MEASURE)
+# M8: 復号失敗を非ゼロ終了にする手段があるか (MEASURE)
 #
-# M5 ケース A の実測で判明した事実: 鍵がどこにも無い状態で
-# `dotenvx run -f .env.test -- printenv FOO` を実行すると、rc=0 のまま
-# "encrypted:..." という暗号文リテラルを値として注入する。これは設計の
-# 不変条件 I6 (secret の欠落が沈黙した成功にならない) に真っ向から反する。
-# ここでは対処 (どう直すか) を決める前に、dotenvx 側に何が用意されて
-# いるかを MEASURE する (pass/fail 判定はしない。対処の設計は測定結果を
-# 見てから決める、とのタスク指示のとおり)。
+# M5 ケース A の実測で、鍵がどこにも無い状態の `dotenvx run -f .env.test --
+# printenv FOO` は rc=0 のまま "encrypted:..." という暗号文リテラルを値として注入
+# する (secret の欠落が沈黙した成功になる)。dotenvx 側にそれを防ぐ手段が何用意
+# されているかを MEASURE する。pass/fail は判定せず、対処は測定結果を見て決める
+# (README「`--strict` / `--no-armor` はイメージ側で強制しない」)。
 # =============================================================================
 echo
 echo "=== M8: 復号失敗を非ゼロ終了にする手段があるか (MEASURE) ==="
@@ -2449,9 +2109,7 @@ m8_run_help() {
 }
 measure M8 "dotenvx run --help の全文 (--strict 等のフラグの有無を確認する)" m8_run_help
 
-# M5 ケース A ("鍵はどこにも無い") と同じ条件を、pnpm の足場なしで
-# 再現する (M8 が見たいのは --strict の有無で rc が変わるかだけであり、
-# pnpm run 経由の PATH 解決は本題ではないため)。
+# M5 ケース A ("鍵はどこにも無い") と同じ条件を pnpm の足場なしで再現する (見たいのは --strict の有無で rc が変わるかだけ)。
 m8_strict_case_a() {
 	docker run --rm --user 1000:1000 -e HOME=/tmp "$IMG" sh -c '
 		set -e
@@ -2507,32 +2165,22 @@ measure M8 "呼び出し側が注入値の encrypted: 接頭辞で復号失敗�
 # =============================================================================
 # A36: secret の置き場 (/run) が tmpfs でない構成で何が起きるか
 #
-# entrypoint の tmpfs 自己検査は /src と「secret を書く先の親」の 2 つを見る。
-# /src 側は A35 が ASSERT として押さえられる (named volume を差せば必ず
-# 検査に到達する) が、/run 側は到達するかどうか自体が未確認である:
-#
-#   - `read_only: true` と /run への bind mount / named volume の併用が
-#     docker/compose に受理されるか
-#   - 受理されても、entrypoint の `mkdir -p /run/secrets` や secret の
-#     書き込みが先に失敗しないか (uid/権限)
-#
-# このどちらかで先に落ちるなら「自己検査までは届かない」が観測結果であり、
-# 自己検査が止めたわけではない。docker の無い環境では確認できなかったため、
-# 初回は ASSERT にせず MEASURE として生の rc と出力を記録した (推測で ASSERT を
-# 書くと、実際には別の理由で落ちているものを「防壁が効いた」と誤読する —
-# この検証記録が二度踏んでいる偽の合格の形そのもの)。
-#
-# 実測で決着した (2026-08-06 の CI)。read_only との併用は受理され、uid 1000 は
+# entrypoint の tmpfs 自己検査は /src と「secret を書く先の親」の 2 つを見る。/src 側
+# は A35 が押さえる。/run 側は、`read_only: true` と /run への bind mount の併用が
+# 受理され、uid 1000 が `mkdir -p /run/secrets` や secret の書き込みに先に失敗せず
+# 自己検査まで届くかが問題になる。実測で、read_only との併用は受理され、uid 1000 は
 # 0777 の bind mount 先に書けて、自己検査まで到達した:
 #
 #   prod-entrypoint: /run is not a tmpfs: fstype=ext4
 #   prod-entrypoint:   mount line: /dev/root /run ext4 rw,relatime,... 0 0
 #
-# 昇格条件 (出力に "is not a tmpfs" を含む) を満たしたので A36 として ASSERT に
-# 変える。measure のままだと、この経路が壊れても記録に残るだけで CI が緑になる。
+# 当初は MEASURE として生の rc と出力を記録し (推測で ASSERT を書くと、別の理由で
+# 落ちているものを「防壁が効いた」と誤読する)、出力に "is not a tmpfs" を含む
+# 昇格条件を満たしたので ASSERT に上げた。measure のままだと、この経路が壊れても
+# 記録に残るだけで CI が緑になる。
 #
-# fetch 依存ではない (自己検査は fetch より前) ため、A11 / A17 と同じく
-# preflight ゲートの対象にしない = assert_git ではなく assert を使う。
+# fetch 依存ではない (自己検査は fetch より前) ので、A11 / A17 と同じく preflight
+# ゲートの対象にしない = assert_git ではなく assert を使う。
 # =============================================================================
 echo
 echo "=== A36: /run が tmpfs でない構成 ==="
@@ -2542,9 +2190,9 @@ a36_run_not_tmpfs_rejected() {
 	out="$(compose_run "$SCRATCH/compose-run-volume.yaml" "$proj" "file://$TEST_BARE_DIR" "$TEST_COMMIT" \
 		-T --rm prod true <<<"FOO=bar" 2>&1)" || rc=$?
 	compose_down "$SCRATCH/compose-run-volume.yaml" "$proj"
-	# A23 の教訓: 「落ちた」だけでは通さない。別の理由 (compose の起動エラー、
-	# mkdir の Permission denied) で落ちたのを「防壁が効いた」と誤読しないよう、
-	# 自己検査のメッセージが出ていることまで確認し、失敗時は実際の出力を出す。
+	# 「落ちた」だけでは通さない。別の理由 (compose の起動エラー、mkdir の Permission
+	# denied) で落ちたのを「防壁が効いた」と誤読しないよう、自己検査のメッセージが
+	# 出ていることまで確認し、失敗時は実際の出力を出す。
 	if [ "$rc" -eq 0 ]; then
 		echo "secret の置き場が tmpfs でないのに entrypoint が完走した (rc=0)。出力:" >&2
 		echo "$out" >&2
@@ -2561,7 +2209,7 @@ a36_run_not_tmpfs_rejected() {
 assert A36 "secret の置き場が tmpfs でない構成で entrypoint が非ゼロ終了し、tmpfs でないことを名指しする [compose-run-volume.yaml。自己検査は fetch より前なので harness preflight とは無関係]" a36_run_not_tmpfs_rejected
 
 # =============================================================================
-# ASSERT: 設計上確定している性質。落ちたらスクリプトは最後に非ゼロ終了する。
+# ASSERT: 確定している性質。落ちたらスクリプトは最後に非ゼロ終了する。
 # 測定結果 (M1〜M8) に依存しないものだけをここに置く。
 # =============================================================================
 echo
@@ -2609,29 +2257,24 @@ a5_secrets_mode_tmpfs() {
 }
 assert_git A5 "entrypoint 実行後、/run/secrets/<VAR> が mode 600 で tmpfs 上にある [docker_prod_run: --read-only --tmpfs uid= 形]" a5_secrets_mode_tmpfs
 
-# docker inspect の出力全文 (Config.Env / Mounts を含む JSON 全体) に secret
-# の値そのものが一切現れないことを、marker 文字列の grep で確認する。jq を
-# 使わないのは macOS ホストに既定で入っていないため (このスクリプトの
-# 移植性の制約)。--rm を使わず docker create/start/inspect/rm を手動で行う
-# のは、コンテナ終了後に inspect する必要があるため (--rm だと消えてしまう)。
+# docker inspect の出力全文 (Config.Env / Mounts を含む JSON 全体) に secret の値
+# そのものが現れないことを、marker 文字列の grep で確認する。jq を使わないのは
+# macOS ホストに既定で入っていないため。--rm を使わず docker create/start/inspect/rm
+# を手動で行うのは、コンテナ終了後に inspect する必要があるため。
 a6_no_secret_in_inspect() {
 	local cid marker create_out create_rc=0 start_out start_rc=0 \
 		inspect_out inspect_rc=0 rm_out rm_rc=0
 	marker="A6MARKERVALUE_$$"
 
-	# バグ3 で特定した原因: 元のコードは `docker create` に -i/--interactive
-	# を付けていなかった。コンテナの STDIN が「開いているかどうか」は
-	# create (もしくは run) 時点で固定され、後段の `docker start -ai` の
-	# -i は「開いている STDIN に attach する」だけの意味しか持たない。
-	# create 時点で閉じていれば、start 側で -i を付けても pipe した
-	# secrets はコンテナに届かず即 EOF になり、entrypoint は 1 行も読めずに
-	# "no secrets received on stdin" で exit 1 する — これが rc=1 の
-	# 実際の原因だった (メッセージが空に見えたのは、下の元コードが
-	# `docker start` の出力を /dev/null に捨てていたため)。
-	# /src:exec (bugfix): docker_prod_run() 冒頭のコメントと同じ理由。ここは
-	# --entrypoint で prod-entrypoint.sh を明示しているため、noexec のままだと
-	# secrets 取込直後の自己検査で start が非ゼロ終了し、この関数が検証したい
-	# 「docker inspect に secret が漏れないこと」まで到達できない。
+	# `docker create` に -i/--interactive が要る。コンテナの STDIN が開いているかは
+	# create (もしくは run) 時点で固定され、後段の `docker start -ai` の -i は「開いて
+	# いる STDIN に attach する」だけなので、create 時点で閉じていると pipe した
+	# secrets が届かず即 EOF になり、entrypoint が "no secrets received on stdin" で
+	# exit 1 する。
+	# /src:exec: docker_prod_run() 冒頭のコメントと同じ理由。--entrypoint で
+	# prod-entrypoint.sh を明示しているので、noexec のままだと secrets 取込直後の
+	# 自己検査で start が非ゼロ終了し、検証したい「inspect に secret が漏れないこと」
+	# まで到達できない。
 	create_out="$(docker create \
 		--read-only --user 1000:1000 --interactive \
 		--tmpfs /run:uid=1000,gid=1000,mode=0755 \
@@ -2651,11 +2294,9 @@ a6_no_secret_in_inspect() {
 	fi
 	cid="$create_out"
 
-	# `docker start -ai` は attach + interactive で、プロセスの終了まで
-	# 同期的にブロックする (docker wait を別途挟む必要はない)。よって
-	# ここでの inspect は entrypoint の完走を待たずに行われる、という
-	# タイミング問題は無い。ただし start の出力は握りつぶさず、失敗時に
-	# 何が起きたかを残す。
+	# `docker start -ai` は attach + interactive で、プロセスの終了まで同期的に
+	# ブロックするので、inspect が entrypoint の完走を待たずに行われることはない。
+	# start の出力は握りつぶさず、失敗時に何が起きたかを残す。
 	start_out="$(printf 'FOO=bar\nDOTENV_PRIVATE_KEY_TEST=%s\n' "$marker" | docker start -ai "$cid" 2>&1)" || start_rc=$?
 
 	inspect_out="$(docker inspect "$cid" 2>&1)" || inspect_rc=$?
@@ -2684,13 +2325,11 @@ a6_no_secret_in_inspect() {
 }
 assert_git A6 "docker inspect の Config.Env / Mounts に secret 値が一切現れない [docker create: --read-only --tmpfs uid= 形、手動 start/inspect/rm]" a6_no_secret_in_inspect
 
-# a7〜a9: entrypoint は stdin のパースに入る前に無条件で
-# `mkdir -p /run/secrets` する。--tmpfs /run:uid=... を与えないと (M1 が
-# 確定させたとおり) 素の /run は root:root 755 相当で、既定 USER (node,
-# uid 1000) の mkdir が Permission denied で落ちる。これだと rc は
-# 非ゼロになるので assert 自体はどのみち "ok" になってしまうが、
-# 検証したいのはパース失敗の経路であって mkdir の権限エラーではないため、
-# 書き込み可能な /run を明示して意図した経路を通す (バグ2)。
+# a7〜a9: entrypoint は stdin のパースに入る前に無条件で `mkdir -p /run/secrets` する。
+# --tmpfs /run:uid=... を与えないと素の /run は root:root 755 相当で、既定 USER
+# (uid 1000) の mkdir が Permission denied で落ちる。rc は非ゼロになるので assert は
+# どのみち "ok" になるが、検証したいのはパース失敗の経路であって mkdir の権限エラー
+# ではないので、書き込み可能な /run を明示して意図した経路を通す。
 a7_empty_stdin_fails() {
 	local rc=0
 	printf '' | docker run --rm -i \
@@ -2792,10 +2431,9 @@ a15_husky_chain_runs() {
 assert A15 ".husky/pre-commit を置いたリポジトリで、チェーン先の hook が実行される" a15_husky_chain_runs
 
 a16_recovers_from_leftover() {
-	# /src:exec (bugfix): docker_prod_run() 冒頭のコメントと同じ理由。この
-	# ケースは leftover を仕込んだ後 `exec /usr/local/bin/prod-entrypoint.sh`
-	# するため、noexec のままだと自己検査で即 exit 1 し、検証したい「/src
-	# 非空・.git 無しの状態からの復帰」に到達できない。
+	# /src:exec: docker_prod_run() 冒頭のコメントと同じ理由。leftover を仕込んだ後
+	# `exec /usr/local/bin/prod-entrypoint.sh` するので、noexec のままだと自己検査で
+	# 即 exit 1 し、検証したい「/src 非空・.git 無しの状態からの復帰」に到達できない。
 	docker run --rm -i \
 		--read-only --user 1000:1000 \
 		--tmpfs /run:uid=1000,gid=1000,mode=0755 \
@@ -2851,18 +2489,15 @@ assert A18 '$HOME が tmpfs で空であり、fallback 資格情報 (~/.config/g
 # =============================================================================
 # A19〜A34: 出荷 host-tools/compose.prod.yaml の構造検証 (docker が要る、jq を使う)
 #
-# compose_prod_config() / tmpfs_entries_or_fail() は「compose ファイル生成」
-# 節 (上、$SCRATCH セットアップの一部) で定義済み。ここでは 1 検査 1 assert()
-# で並べる。docker (docker compose config) は使うが bare repo は使わないので
-# preflight (HARNESS_GIT_OK) には依存させず、常に assert() を使う
-# (assert_git() ではない)。
+# compose_prod_config() / tmpfs_entries_or_fail() は上の「compose ファイル生成」節で
+# 定義済み。ここでは 1 検査 1 assert() で並べる。bare repo は使わないので preflight
+# (HARNESS_GIT_OK) には依存させず、常に assert() を使う。
 # =============================================================================
 # jq による構造検査の共通ヘルパ。
 #
-# 失敗時に「何を見たのか」を必ず stderr へ出す。CI 8 回目の A23 は
-# `jq -e ... >/dev/null` だけで書かれていたため、落ちた事実は分かっても
-# 実際の値が分からず、正規化形を推測し直す羽目になった。判定式と一緒に
-# 「失敗したときに表示する部分」の jq パスを受け取り、そこを出す。
+# 失敗時に「何を見たのか」を必ず stderr へ出す。`jq -e ... >/dev/null` だけだと
+# 落ちた事実は分かっても実際の値が分からず、正規化形を推測し直す羽目になる。判定式
+# と一緒に、失敗したときに表示する部分の jq パスを受け取る。
 #
 #   jq_check <判定式> <失敗時に表示する jq パス>
 jq_check() {
@@ -2899,22 +2534,21 @@ a22_entrypoint_exact() {
 }
 assert A22 'services.prod.entrypoint が ["/usr/local/bin/prod-entrypoint.sh"] [docker compose config の解決結果]' a22_entrypoint_exact
 
-# `docker compose config` は ulimits の値 0 を落とす。CI 9 回目の実測:
+# `docker compose config` は ulimits の値 0 を落とす:
 #
 #   実際の値 (.services.prod.ulimits): {"core":{}}
 #
-# `core: 0` と書いてあるのに空オブジェクトになる。Go 側の omitempty が
-# ゼロ値を落としているとみられる (未確認)。つまり config の出力では
-# **「core が 0」と「core が未設定」を区別できない**。値の検査はこの経路では
-# 原理的に不可能なので、ここでは「core キーが存在すること」= ulimits の
-# 指定がまるごと消えていないことだけを見る。
+# `core: 0` と書いてあるのに空オブジェクトになる (Go 側の omitempty がゼロ値を
+# 落としているとみられる)。config の出力では「core が 0」と「core が未設定」を区別
+# できず、値の検査はこの経路では原理的に不可能なので、ここでは「core キーが存在
+# すること」= ulimits の指定がまるごと消えていないことだけを見る。
 #
-# 実効値が 0 であることは B5 で確認する — 出荷ファイル由来のコンテナを
-# 実際に起動して `ulimit -c` を読む。値を見たいなら挙動を見るしかない。
+# 実効値が 0 であることは B5 で確認する — 出荷ファイル由来のコンテナを実際に起動して
+# `ulimit -c` を読む。値を見たいなら挙動を見るしかない。
 #
-# 他の A 系検査がこの罠を踏んでいないことも確認した: read_only は true、
-# user / working_dir / logging.driver は文字列、entrypoint / tmpfs は配列で、
-# いずれもゼロ値ではないため omitempty の対象にならない。
+# 他の A 系検査がこの罠を踏まないのは、read_only は true、user / working_dir /
+# logging.driver は文字列、entrypoint / tmpfs は配列で、いずれもゼロ値ではなく
+# omitempty の対象にならないため。
 a23_ulimits_core_present() {
 	jq_check '(.services.prod.ulimits // {}) | has("core")' '.services.prod.ulimits'
 }
@@ -2925,13 +2559,12 @@ a24_logging_driver_none() {
 }
 assert A24 'services.prod.logging.driver が "none" [docker compose config の解決結果]' a24_logging_driver_none
 
-# A25〜A27: 「キーが存在しない」ではなく「実質的に空である」を見る。
-# docker compose config はコンテナへ流し込む正規化 JSON であり、
-# 宣言していないキーにも既定の空コンテナ (例: トップレベル volumes: {}) を
-# 補って出力する可能性がある — その場合 `has("volumes")` は常に true に
-# なり検査として意味を失う。`(.volumes // {} | length) == 0` の形なら
-# 「キー自体が無い」「キーはあるが空」のどちらでも 0 になり、実際に
-# prod-src 等が復活した場合 (length > 0) だけを正しく検出できる。
+# A25〜A27: 「キーが存在しない」ではなく「実質的に空である」を見る。docker compose
+# config は宣言していないキーにも既定の空コンテナ (例: トップレベル volumes: {}) を
+# 補って出力する可能性があり、その場合 `has("volumes")` は常に true になって検査として
+# 意味を失う。`(.volumes // {} | length) == 0` の形なら「キー自体が無い」「キーは
+# あるが空」のどちらでも 0 になり、prod-src 等が復活した場合 (length > 0) だけを
+# 検出できる。
 a25_no_top_level_volumes() {
 	local n
 	n="$(compose_prod_config | jq '.volumes // {} | length')" || return 1
@@ -3029,12 +2662,10 @@ a31_tmpfs_all_uid_gid_1000() {
 }
 assert A31 "全 tmpfs エントリに uid=1000 と gid=1000 が含まれる [docker compose config の解決結果]" a31_tmpfs_all_uid_gid_1000
 
-# A32/A33: `${VAR:?...}` は config が補間した後の JSON には現れない
-# (補間済みの値になってしまうため、grep 的な文字列一致では検査できない)。
-# 代わりに「その変数を与えずに docker compose config を実行すると失敗する
-# こと」を見る — これは `:?` が付いていることの直接の証拠になる (grep より
-# 強い)。A11 (compose-current.yaml に対する同種のケース) と同じ
-# `env -u VAR ... docker compose ... config` の形。
+# A32/A33: `${VAR:?...}` は config が補間した後の JSON には現れない (補間済みの値に
+# なる) ので、文字列一致では検査できない。代わりに「その変数を与えずに docker compose
+# config を実行すると失敗すること」を見る (`:?` が付いていることの直接の証拠)。A11 と
+# 同じ `env -u VAR ... docker compose ... config` の形。
 a32_missing_git_repo_fails() {
 	local rc=0
 	env -u GIT_REPO GIT_REF="verify-dummy-git-ref-do-not-use" \
@@ -3051,8 +2682,7 @@ a33_missing_git_ref_fails() {
 }
 assert A33 "GIT_REF 未指定で docker compose config が失敗する (\${GIT_REF:?...} の直接証拠)" a33_missing_git_ref_fails
 
-# A34: 補間の影響を受けないフィールドなので、A19〜A24 と同じく config の
-# 出力をそのまま見る。
+# A34: 補間の影響を受けないフィールドなので、A19〜A24 と同じく config の出力をそのまま見る。
 a34_image_has_sha256_digest() {
 	jq_check '(.services.prod.image | type) == "string" and (.services.prod.image | contains("@sha256:"))' '.services.prod.image'
 }
@@ -3060,21 +2690,19 @@ assert A34 'services.prod.image が "@sha256:" を含む (digest pin のまま�
 
 # A35: tmpfs 自己検査が named volume の /src を実際に止めること。
 #
-# 単体テスト (entrypoint.test.sh) は /src を tmpdir へ書き換えたコピーを
-# 使うため /proc/mounts のどの mountpoint とも一致せず、「該当行なし →
-# WARNING で続行」の経路しか通らない。「実際に named volume を差したら
-# exit 1 する」は docker が無いと測れないので、ここで確認する。構成は
-# compose-current.yaml (/src が named volume) — M6 が N-1 / N-2 の再現に
-# 使っている、まさにその形。
+# 単体テスト (entrypoint.test.sh) は /src を tmpdir へ書き換えたコピーを使い、
+# /proc/mounts のどの mountpoint とも一致しないので「該当行なし → WARNING で続行」
+# の経路しか通らない。「実際に named volume を差したら exit 1 する」は docker が
+# 無いと測れないのでここで確認する。構成は compose-current.yaml (/src が named
+# volume) — M6 が N-1 / N-2 の再現に使っている形。
 #
-# 「落ちた」だけでは足りない (A23 の教訓: 失敗が何も言わない検査は結局
-# 二度手間になる)。/src が tmpfs でないことを名指ししたメッセージが出て
-# いることまで見る。どちらの条件で落ちたのかが分かるよう、失敗時には
+# 「落ちた」だけでは足りない (A23 の教訓: 失敗が何も言わない検査は二度手間になる)。
+# /src が tmpfs でないことを名指ししたメッセージが出ていることまで見て、失敗時には
 # 実際の rc と出力を stderr へ出す。
 #
-# この経路は fetch より前で終わるため bare repo の到達性に依存しない。
-# A11 / A17 と同じ扱いで assert_git ではなく assert を使う (GIT_REPO には
-# TEST_BARE_DIR を渡すが、自己検査が働けば fetch までは進まない)。
+# この経路は fetch より前で終わるので bare repo の到達性に依存しない。A11 / A17 と
+# 同じく assert を使う (GIT_REPO には TEST_BARE_DIR を渡すが、自己検査が働けば
+# fetch までは進まない)。
 a35_named_volume_src_rejected() {
 	local proj="verify-a35-$$" rc=0 out
 	out="$(compose_run "$SCRATCH/compose-current.yaml" "$proj" "file://$TEST_BARE_DIR" "$TEST_COMMIT" \
@@ -3095,18 +2723,16 @@ assert A35 "/src が named volume の構成で entrypoint が非ゼロ終了し�
 # =============================================================================
 # B1〜B4: 出荷 host-tools/compose.prod.yaml からの最小派生の実挙動 (docker が要る)
 #
-# compose-shipped.yaml (上、$SCRATCH セットアップの一部) は出荷ファイルその
-# ものへの sed 派生で、加えた変更は image: / bind mount 追加 / GIT_CONFIG_GLOBAL
-# 追加の 3 点だけ (diff は setup ログに出力済み)。bare repo は TEST_BARE_DIR
-# で足りる (pnpm install 等は絡まないので SELF_BARE_DIR は不要)。preflight
-# (bare repo がコンテナから見えるか) に依存するので assert_git() を使う。
+# compose-shipped.yaml は出荷ファイルへの sed 派生で、加えた変更は image: / bind
+# mount 追加 / GIT_CONFIG_GLOBAL 追加の 3 点だけ (diff は setup ログに出力済み)。
+# bare repo は TEST_BARE_DIR で足りる (pnpm install は絡まない)。preflight に依存する
+# ので assert_git() を使う。
 #
-# tmpfs 自己検査の誤検知 (正しい構成なのに落とす) は、この B シリーズが
-# そのまま検出器になっている: B1〜B5 はいずれも出荷ファイル由来の
-# 全 tmpfs 構成 (/src /run /tmp /out /home/node) で素の entrypoint を
-# 完走させる ASSERT なので、自己検査が誤って落とせば B1〜B5 が軒並み
-# FAIL する。同じ理由で docker_prod_run 経由の A5 / A10 / A16 も
-# 検出器として働く。誤検知のための専用 ASSERT は足していない。
+# tmpfs 自己検査の誤検知 (正しい構成なのに落とす) は、この B シリーズがそのまま
+# 検出器になる: B1〜B5 は出荷ファイル由来の全 tmpfs 構成 (/src /run /tmp /out
+# /home/node) で素の entrypoint を完走させる ASSERT なので、自己検査が誤って落とせば
+# 軒並み FAIL する。docker_prod_run 経由の A5 / A10 / A16 も同様で、誤検知のための
+# 専用 ASSERT は足していない。
 # =============================================================================
 b1_entrypoint_secrets_mode() {
 	local proj="verify-b1-$$" rc=0
@@ -3193,14 +2819,11 @@ if [ "$HARNESS_GIT_OK" -eq 0 ]; then
 	echo "HARNESS ERROR: bare repo がコンテナから読めなかったため、SKIP と記録したケース (M1 の compose 経由分 / M2 / M6 / A5 / A6 / A10 / A16 / B1 / B2 / B3 / B4) は測定・検証できていない。上の preflight のログを見ること。"
 fi
 
-# 明示的な `exit N` ではなく、この判定式自身の終了コードをスクリプトの
-# 終了コードにする。理由: `trap cleanup EXIT` を登録した後段で文字どおりの
-# `exit` 文を書くと、shellcheck 0.9.0 の到達可能性解析が、動的ディスパッチ
-# (measure/assert の "$@" 経由) でしか呼ばれない mN_* / aN_* 関数群を
-# 「到達不能」と誤検出する (SC2317 が数百件連鎖する既知の癖。手元で
-# `trap … EXIT` の後に裸の `exit` を置く再現コードを作って確認済み)。
-# ASSERT_FAIL が 0 なら真 (exit 0)、1 以上なら偽 (exit 1) になるため、
-# 意味は元の if/exit と同じ。HARNESS_GIT_OK=0 (preflight 失敗) の場合も
-# 非ゼロ終了にする — SKIP は「合否未検証」であって「合格」ではないため、
-# ハーネス自体が壊れているのに CI が黙って緑になるのを避ける。
+# 明示的な `exit N` ではなく、この判定式自身の終了コードをスクリプトの終了コード
+# にする。`trap cleanup EXIT` を登録した後段で文字どおりの `exit` 文を書くと、
+# 到達可能性解析 (shellcheck 0.9.0) が、動的ディスパッチ (measure/assert の "$@" 経由)
+# でしか呼ばれない mN_* / aN_* 関数群を「到達不能」と誤検出し、SC2317 が数百件
+# 連鎖する。ASSERT_FAIL が 0 なら真 (exit 0)、1 以上なら偽 (exit 1)。
+# HARNESS_GIT_OK=0 (preflight 失敗) も非ゼロ終了にする — SKIP は「合否未検証」で
+# あって「合格」ではないので、ハーネス自体が壊れているのに CI が緑になるのを避ける。
 [ "$ASSERT_FAIL" -eq 0 ] && [ "$HARNESS_GIT_OK" -eq 1 ]

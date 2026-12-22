@@ -1,19 +1,15 @@
 #!/usr/bin/env bash
 #
-# bin/karakuri-context の対話ガード・三値表示・シェル非破壊性を docker なしで
-# 検証する。
+# bin/karakuri-context を docker なしで検証する。
+# /run/secrets と /run/prod-ref を絶対パスでハードコードしているため、
+# entrypoint.test.sh / shim.test.sh と同じく、テストごとに一意な tmpdir へ sed で
+# 書き換えたコピーを使う。
 #
-# karakuri-context は /run/secrets と /run/prod-ref を絶対パスでハードコード
-# しているため、entrypoint.test.sh / shim.test.sh と同じ考え方で、
-# テストごとに一意な tmpdir へ sed で書き換えたコピーを使う。
-#
-# 「対話シェル相当」を作るには、bash/zsh とも `set -i` のような対話
-# フラグの後付け設定はできない (bash は `set -i` 自体が invalid option)
-# ため、`bash -i` / `zsh -i` の子プロセスとして起動することで
-# `case $- in *i*)` が真になる状態を作る。`-i` は「ジョブ制御を持てない」
-# 旨の警告を stderr に出すが、これはテストの対象ではないので無視する。
-# 起動シェルの rc (この環境では /etc/bash.bashrc) が stdout へ出す行を検査が
-# 拾うと空振り緑になるため、bash には --norc、zsh には --no-rcs を必ず付ける。
+# 対話シェル相当は `bash -i` / `zsh -i` の子プロセスとして起動して作る (bash は
+# `set -i` 自体が invalid option)。`-i` が stderr に出すジョブ制御の警告は
+# テストの対象ではないので無視する。起動シェルの rc (この環境では
+# /etc/bash.bashrc) が stdout へ出す行を検査が拾うと空振り緑になるため、bash には
+# --norc、zsh には --no-rcs を必ず付ける。
 #
 set -uo pipefail
 
@@ -33,8 +29,6 @@ ng() {
 	printf '  FAIL %s\n' "$1" >&2
 }
 
-# make_karakuri_context <tmpdir> -> $tmpdir/karakuri-context に、/run/secrets と
-# /run/prod-ref を tmpdir 配下へ差し替えたコピーを作る。
 make_karakuri_context() {
 	local dir="$1"
 	mkdir -p "$dir/secrets"
@@ -83,7 +77,6 @@ else
 fi
 
 # --- 2. 対話相当で、ファイル名だけが出て値は出ない -------------------------------
-#     値に目印文字列を入れ、出力にその文字列が現れないことを確認する。
 t="$(mktemp -d)"
 make_karakuri_context "$t"
 marker="SUPERSECRETVALUE_MARKER_$$"
@@ -147,13 +140,10 @@ fi
 rm -rf "$t"
 
 # --- 3b. /run/secrets が「存在して空」でも glob エラーで途中終了しない ------------
-#     以前は `for f in "$secrets_dir"/*` で列挙していた。ディレクトリが存在
-#     して中身がゼロのとき、zsh の既定 (nomatch) ではループ本体へ入る前の
-#     単語展開の時点で "no matches found" となり、サブシェルごと非ゼロ終了
-#     する (ループ本体の `[ -e "$f" ] || continue` は展開後の話なので防御に
-#     ならない)。外側の `|| true` があるため rc は 0 のままだが、stderr に
-#     エラーが出て、以降の /run/prod-ref 行が失われる。エラーが出ないこと
-#     と、後続の出力まで到達することの両方を見る。
+#     zsh の既定 (nomatch) は、空ディレクトリへの glob をループ本体へ入る前の単語
+#     展開で "no matches found" として落とす。外側の `|| true` で rc は 0 のままだが、
+#     stderr にエラーが出て以降の /run/prod-ref 行が失われる。エラーが出ないことと、
+#     後続の出力まで到達することの両方を見る。
 for sh_bin in bash zsh; do
 	if [ "$sh_bin" = zsh ] && [ "$HAVE_ZSH" -eq 0 ]; then
 		printf '  skip %s\n' "/run/secrets が存在して空でも glob エラーにならない (zsh): zsh 不在のため未検証"
@@ -211,10 +201,7 @@ fi
 rm -rf "$t"
 
 # --- 4c. git-auth-check への配線 ---------------------------------------------------
-#     git の認証経路の検査は別ファイル (bin/git-auth-check) にあり、対話シェルの
-#     起動ごとに一度走る場所として karakuri-context から呼んでいる。検査の中身は
-#     git-credential.test.sh が見るので、ここで見るのは「呼ばれること」と
-#     「その失敗が対話シェルへ漏れないこと」の 2 点だけ。
+#     検査の中身は git-credential.test.sh が見る。ここで見るのは配線だけ。
 t="$(mktemp -d)"
 make_karakuri_context "$t"
 printf '#!/bin/sh\necho AUTH_CHECK_RAN\n' >"$t/git-auth-check"
@@ -227,8 +214,8 @@ else
 fi
 rm -rf "$t"
 
-# 否定対照: 実行可能な検査が置かれていなければ呼ばない (置き場が変わったときに
-# 上の ok が「たまたま何も出ない」で緑にならないことの裏取り)。
+# 否定対照: 置き場が変わったときに上の ok が「たまたま何も出ない」で緑にならない
+# ことの裏取り。
 t="$(mktemp -d)"
 make_karakuri_context "$t"
 printf '#!/bin/sh\necho AUTH_CHECK_RAN\n' >"$t/git-auth-check"
@@ -241,7 +228,6 @@ else
 fi
 rm -rf "$t"
 
-# 検査が落ちても、対話シェルの起動と karakuri-context 本来の出力は止まらない。
 t="$(mktemp -d)"
 make_karakuri_context "$t"
 printf 'x\n' >"$t/secrets/FOO"
@@ -258,10 +244,7 @@ fi
 rm -rf "$t"
 
 # --- 5. set -e なシェルで source されてもシェルを壊さない -------------------------
-#     source 対象のディレクトリを壊れた状態 (secrets が存在しない) にした
-#     うえで、set -e 下で source し、後続のコマンドまで到達することを確認
-#     する。karakuri-context 内部での失敗が外へ伝播して呼び出し元を落とさない
-#     ことの回帰確認 (仕様: エラーを外へ漏らさない)。
+#     secrets が存在しない壊れた状態で、set -e 下で source する。
 t="$(mktemp -d)"
 make_karakuri_context "$t"
 rm -rf "$t/secrets"

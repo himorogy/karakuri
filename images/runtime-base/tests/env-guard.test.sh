@@ -2,28 +2,17 @@
 #
 # 共有スキャナ packages/env-guard/bin/env-guard-scan の検証。
 #
-# 一番大事なのは「平文を実際に検出できること」である。緑になる検査より
-# 先に、赤くなるべき入力で赤くなることを確かめる。このリポジトリでは過去に
-# 「意図した経路を一度も通らないまま緑になっていた」偽の合格を 2 度踏んで
-# おり、破棄した `dotenvx precommit` 案（クリーン checkout では平文 .env を
-# 見つけても緑を返す）も同型だった。
+# 緑になる検査より先に、赤くなるべき入力で赤くなることを確かめる。意図した経路を
+# 一度も通らないまま緑になる偽の合格を避けるため。コミット時の hook と CI が同じ
+# 判定を返すことも、同じ fixture を両方の入口から通して、終了コードだけでなく
+# 出力まで一致することで確かめる。
 #
-# 二番目に大事なのが、コミット時の hook と CI が**同じ判定**を返すこと。
-# 以前は hook が `dotenvx precommit`、CI が workflow 内のインライン走査で、
-# 実装が 2 つあった。パターンだけ揃えても判定が別なら「hook は通るのに CI
-# で落ちる」は残る。今は両者とも packages/env-guard/bin/env-guard-scan を
-# 呼び、違うのは与えるファイル一覧の作り方（staged か tracked か）だけで
-# ある。同じ fixture を両方の入口から通して、終了コードだけでなく出力まで
-# 一致することを確かめる。
+# スキャナと hook はイメージではなく packages/env-guard の持ち物なので、テストは
+# リポジトリルートから辿って直接叩く。
 #
-# スキャナと hook はイメージではなく packages/env-guard の持ち物である
-# （イメージへは named build context 経由で焼き込む）。テストはリポジトリ
-# ルートから辿って、その 1 本を直接叩く。
-#
-# fixture の git リポジトリは `git init` + `git add` だけで作る。
-# 「tracked」= index に載っていることなので commit は不要であり、
-# user.email 等の設定も要らない。全ファイルを stage した状態にすると
-# staged の一覧と tracked の一覧が一致するので、hook と CI に同じ一覧を
+# fixture の git リポジトリは `git init` + `git add` だけで作る。「tracked」= index
+# に載っていることなので commit も user.email 等の設定も要らない。全ファイルを
+# stage すると staged の一覧と tracked の一覧が一致し、hook と CI に同じ一覧を
 # 与えたことになる。
 
 set -uo pipefail
@@ -60,19 +49,17 @@ skip() {
 	printf '  skip — %s\n' "$1"
 }
 
-# root で走ると mode 000 のファイルも読めてしまい、「設定ファイルが読め
-# ない」状況が作れない。hook.test.sh と同じ流儀で skip して明示する。
+# root では mode 000 のファイルも読めて「設定ファイルが読めない」状況が作れない
+# ので、hook.test.sh と同じく skip して明示する。
 IS_ROOT=0
 if [ "$(id -u)" -eq 0 ]; then
 	IS_ROOT=1
 fi
 
-# 実際に dotenvx (2.19.2) が出力した暗号化済み .env をそのまま fixture に
-# している。CI で dotenvx を入れずに済ませるためのベタ書きであり、引用符の
-# 有無が行ごとに違う点（元ファイル由来でどちらもありうる）も実物のままに
-# してある。判定側の正規表現 '^[A-Z0-9_]+="?encrypted:' の `"?` はこの
-# 両方を通すためのもので、fixture がその両方を含んでいないと片方しか
-# 検査できない。
+# dotenvx (2.19.2) が出力した暗号化済み .env をそのまま fixture にしている (CI で
+# dotenvx を入れずに済ませるため)。引用符の有無が行ごとに違うのも実物のまま。
+# 判定側の正規表現 '^[A-Z0-9_]+="?encrypted:' の `"?` はその両方を通すためのもので、
+# fixture が両方を含んでいないと片方しか検査できない。
 encrypted_env() {
 	cat <<'ENCRYPTED_ENV'
 #/-------------------[DOTENV_PUBLIC_KEY]--------------------/
@@ -108,16 +95,14 @@ else
 	exit 1
 fi
 
-# hook が自前で判定を持っていないこと。ここが崩れると「同じ判定」の前提が
-# 静かに壊れる。
 if grep -q 'env-guard-scan' "$HOOK"; then
 	pass "the hook delegates to the shared scanner"
 else
 	fail "the hook delegates to the shared scanner" "no reference to env-guard-scan in $HOOK"
 fi
 
-# コメント行は除いて見る。hook には「なぜ外したか」の説明が書いてあり、
-# それに一致してしまうと、実際に呼び戻されても気づけない。
+# コメント行は除いて見る。hook のコメントに一致してしまうと、実際に呼び戻されても
+# 気づけない。
 if grep -vE '^[[:space:]]*#' "$HOOK" | grep -q 'dotenvx'; then
 	fail "the hook no longer runs 'dotenvx precommit'" \
 		"it has its own uncontrollable file filter, which reintroduces hook/CI divergence"
@@ -201,10 +186,9 @@ printf 'DOTENV_PRIVATE_KEY="7ba1d3e0b1d0f0e4b9c9f6d1a7c3b5e2d4f6a8c0e2b4d6f8a0c2
 	>"$keys/.env.keys"
 track_all "$keys"
 
-# 既定の許可リストのパターンは `*.env.container.example`。既定の検査対象
-# パターンが `(^|/)\.env` である以上、これに当たるのは
-# `.env.container.example`（ディレクトリ配下も含む）であって
-# `app.env.container.example` ではない。後者はそもそも検査対象の名前に
+# 既定の検査対象パターンが `(^|/)\.env` なので、許可リストの
+# `*.env.container.example` に当たるのは `.env.container.example` (ディレクトリ配下
+# を含む) であって、`app.env.container.example` ではない。後者は検査対象の名前に
 # 当たらず、許可リストまで到達しない。
 allowed=$(new_repo allowed)
 printf 'A=hello\n' >"$allowed/.env.container.example"
@@ -224,9 +208,8 @@ no_newline=$(new_repo no-newline)
 printf 'A=hello' >"$no_newline/.env"
 track_all "$no_newline"
 
-# 出力に値を反射しないことの回帰テスト用。値そのものと、`=` を含まない行
-# （壊れた行は secret 本体でありうる）の両方に目印文字列を仕込む。書き方は
-# entrypoint.test.sh の「パース失敗メッセージに入力行が出ない」と同じ形。
+# 出力に値を反射しないことの検査用に、値そのものと `=` を含まない行の両方へ目印
+# 文字列を仕込む (entrypoint.test.sh の入力行の非反射と同じ形)。
 VALUE_MARKER="PLAINTEXTVALUEMARKER_$$"
 NOEQ_MARKER="NOEQUALSLINEMARKER_$$"
 
@@ -260,8 +243,7 @@ printf 'A=hello\n' >"$conf_pattern/production.env"
 } >"$conf_pattern/env-guard.conf"
 track_all "$conf_pattern"
 
-# 同じ内容で設定ファイルだけ無いもの。上書きが効いたのか、そもそも既定で
-# 拾えていたのかを区別するための対照。
+# 設定ファイルだけ無い対照。上書きが効いたのか、既定で拾えていたのかを区別する。
 conf_pattern_off=$(new_repo conf-pattern-off)
 printf 'A=hello\n' >"$conf_pattern_off/production.env"
 track_all "$conf_pattern_off"
@@ -295,9 +277,7 @@ printf 'allow *.env.container.example\n' >"$conf_unreadable/env-guard.conf"
 track_all "$conf_unreadable"
 chmod 000 "$conf_unreadable/env-guard.conf"
 
-# 設定ファイル自身が検査されないこと。pattern を「全部拾う」に上書きして
-# なお、env-guard.conf は検査対象にならない（中身は KEY=encrypted: の形を
-# していないので、検査されたら必ず落ちる）。
+# pattern を「全部拾う」に上書きしても、env-guard.conf は検査対象にならない。
 conf_self=$(new_repo conf-self)
 printf 'pattern .\n' >"$conf_self/env-guard.conf"
 track_all "$conf_self"
@@ -403,11 +383,6 @@ expect_out "env-guard.conf is not counted as inspected" "nothing to inspect"
 # ---------------------------------------------------------------------------
 # 5. hook と CI が同じ判定を返すこと
 # ---------------------------------------------------------------------------
-#
-# 今回の作り直しの本題。fixture は全ファイルが staged なので、hook が作る
-# 一覧 (staged) と CI が作る一覧 (tracked) は同じ内容になる。したがって
-# 終了コードだけでなく出力まで一致しなければならない。片方だけが検出する、
-# 片方だけが許可リストを読む、といったずれはここで赤くなる。
 
 echo "== the hook and CI agree"
 
@@ -446,10 +421,8 @@ equal_verdict "allow override in env-guard.conf" "$conf_allow"
 equal_verdict "broken env-guard.conf" "$conf_unknown"
 equal_verdict ".env.keys in the working tree" "$keys"
 
-# 上の一致だけでは「両方とも何も検査していない」ときも一致してしまう。
-# 設定ファイルの上書きが hook 側でも本当に効いていること (= 既定では
-# 拾わないものを拾い、既定では落ちるものを許している) を、hook の出力
-# そのもので確かめる。
+# 上の一致だけでは「両方とも何も検査していない」ときも一致してしまうので、
+# 設定ファイルの上書きが hook 側でも効いていることを hook の出力そのもので確かめる。
 run_hook "$conf_pattern"
 expect_rc "the hook applies the pattern override" 1
 expect_out "the hook names the file the override brought into scope" \
@@ -471,11 +444,10 @@ expect_rc "the hook still fails on docs/.env.sample without the override" 1
 
 echo "== the hook owns no verdict of its own"
 
-# 前提の節で見た grep は「hook のソースに env-guard-scan と書いてある」
-# ことしか言えない。判定が本当に呼び先にあるかは、呼び先を差し替えて結果が
-# 追随することでしか外から見えない。hook は自分の隣 (../bin/) を先に見て
-# から /usr/local/bin へ落ちるので、コピーしたツリーの bin へ置いた代役が
-# 必ず選ばれる (イメージが焼いたスキャナは見られない)。
+# 前提の節の grep は「hook のソースに env-guard-scan と書いてある」ことしか言えない。
+# 判定が呼び先にあるかは、呼び先を差し替えて結果が追随することでしか見えない。
+# hook は自分の隣 (../bin/) を先に見てから /usr/local/bin へ落ちるので、コピーした
+# ツリーの bin へ置いた代役が必ず選ばれる。
 
 # fake_scanner_hook <name> <rc> — hook のコピーと、標準入力を捨てて rc を
 # 返すだけの代役を並べたツリーを作り、その hook のパスを返す。
@@ -501,14 +473,12 @@ run_hook_at() {
 	(cd "$2" && "$1") >"$OUT" 2>&1 || RC=$?
 }
 
-# 代役が 0 を返すなら、平文の .env が staged でも hook は通る。hook が
-# 自前の判定を持っていれば、ここは落ちるはずである (否定対照)。
+# 否定対照: 代役が 0 を返すなら、平文の .env が staged でも hook は通る。
 run_hook_at "$(fake_scanner_hook pass 0)" "$plain"
 expect_rc "the hook passes plaintext when the scanner it calls passes" 0
 expect_out "the hook ran the stand-in scanner (pass)" "FAKE-SCANNER-WAS-HERE"
 
-# 逆向き。代役が 42 を返すなら、本来は通る暗号化済みの入力でも hook は 42 を
-# そのまま返す。合否も終了コードも hook ではなく呼び先のものである。
+# 逆向き: 代役が 42 を返すなら、暗号化済みの入力でも hook は 42 をそのまま返す。
 run_hook_at "$(fake_scanner_hook fail 42)" "$encrypted"
 expect_rc "the hook returns the stand-in scanner's own exit code" 42
 expect_out "the hook ran the stand-in scanner (fail)" "FAKE-SCANNER-WAS-HERE"

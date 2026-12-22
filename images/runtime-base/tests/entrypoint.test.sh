@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
 #
-# bin/prod-entrypoint.sh のパーサ堅牢化とワークスペース復元を docker なしで
-# 検証する。
-#
+# bin/prod-entrypoint.sh を docker なしで検証する。
 # entrypoint は /run/secrets と /src を絶対パスでハードコードしているため、
-# shim.test.sh と同じ考え方で、テストごとに一意な tmpdir へ sed で
-# 書き換えたコピーを使う。git 操作 (fetch/checkout/clean) はローカルの
-# bare repository を mktemp -d に作って検証する: git が使えない環境では
-# その部分だけスキップし、スキップした旨を明示する。
-#
+# shim.test.sh と同じく、テストごとに一意な tmpdir へ sed で書き換えたコピーを
+# 使う。git 操作 (fetch/checkout/clean) はローカルの bare repository で検証し、
+# git が使えない環境ではその部分だけをスキップして明示する。
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,15 +29,11 @@ skip() {
 	printf '  skip %s\n' "$1"
 }
 
-# make_entrypoint <tmpdir> -> $tmpdir/entrypoint.sh に、/run/secrets と /src
-# を tmpdir 配下へ差し替えたコピーを作る。/run/prod-ref も同様に差し替える。
-# 実 /run/prod-ref (root 所有が普通) へ書きに行かせないための必須の
-# 差し替えで、対象パスが単なる文字列 "/run/prod-ref" を含む唯一の行
-# (echo の説明文言も含む) すべてに対して機械的に効く。
-#
-# stdin の取込部は bin/secrets-ingest.sh に切り出されており、entrypoint は
-# それを /usr/local/bin の絶対パスで呼ぶ。同じ考え方で取込スクリプト側も
-# /run/secrets を差し替えた tmpdir 配下のコピーを作り、entrypoint 側の
+# /run/prod-ref も tmpdir 配下へ差し替える。実 /run/prod-ref (root 所有が普通) へ
+# 書きに行かせないための必須の差し替えで、"/run/prod-ref" を含む行 (echo の説明
+# 文言も含む) すべてに機械的に効く。
+# 取込部は bin/secrets-ingest.sh に切り出されていて、entrypoint は /usr/local/bin
+# の絶対パスで呼ぶので、取込スクリプト側も /run/secrets を差し替えたコピーを作り、
 # 呼び出しパスをそこへ向ける。
 make_entrypoint() {
 	local dir="$1"
@@ -65,19 +57,14 @@ if command -v git >/dev/null 2>&1; then
 fi
 
 # --- $HOME をテスト用に退避する --------------------------------------------------
-# entrypoint は起動時に $HOME/.config/pnpm への書き込み可否を自己検査する
-# ようになった (codex 指摘 #4)。テスト実行中の実ユーザーの $HOME を触ら
-# ないよう、このテストスクリプト全体で HOME を tmpdir に差し替える。
-# 以降の `env GIT_REPO=... GIT_REF=... "$t/entrypoint.sh" ...` 呼び出しは
-# 明示的に HOME を渡していないため、`env` はここで export した HOME を
-# そのまま子プロセスへ引き継ぐ。
+# entrypoint は $HOME/.config/pnpm への書き込み可否を自己検査するので、実ユーザーの
+# $HOME を触らないようテスト全体で HOME を tmpdir に差し替える。`env` は export した
+# HOME をそのまま子プロセスへ引き継ぐ。
 TEST_HOME="$(mktemp -d)"
 export HOME="$TEST_HOME"
 
 # --- ローカル bare repo の準備 (git 操作を伴うテスト用) -------------------------
-#
-# GIT_REPO に file:// URL を渡すことで、ネットワークにもトークンにも
-# 依存せず fetch/checkout/clean の経路を実際に走らせられる。
+# GIT_REPO に file:// URL を渡すと、ネットワークにもトークンにも依存せず fetch/checkout/clean の経路を走らせられる。
 BARE_REPO=""
 COMMIT_SHA=""
 if [ "$HAVE_GIT" -eq 1 ]; then
@@ -101,17 +88,10 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 fi
 
 # --- フェイク pnpm ---------------------------------------------------------------
-#
-# entrypoint は pnpm を起動しない (store-dir は
-# $HOME/.config/pnpm/config.yaml への直書き。pnpm を cwd=/src で起動すると
-# packageManager による self-switch を踏むため。bin/prod-entrypoint.sh の
-# コメント参照)。このフェイクは「本当に一度も起動していない」ことを検証する
-# tripwire として置く — 呼ばれたら引数が FAKE_PNPM_ARGV_FILE に残り、
-# テスト 14 が検出する。
-# (歴史的経緯: 以前は entrypoint が `pnpm config set` を
-# 呼んでおり、フェイク無しで走らせた結果、実ユーザーの pnpm グローバル設定が
-# 消えた tmpdir を指したまま残留する事故を踏んだ。実 pnpm を素通りさせない
-# 建付けはその名残でもある。)
+# entrypoint は pnpm を起動しない (起動すると cwd=/src の packageManager による
+# self-switch を踏む。bin/prod-entrypoint.sh のコメント)。このフェイクは「一度も
+# 起動していない」ことを検証する tripwire で、呼ばれたら引数が FAKE_PNPM_ARGV_FILE
+# に残り、テスト 14 が検出する。
 FAKE_PNPM_DIR="$(mktemp -d)"
 FAKE_PNPM_ARGV_FILE="$FAKE_PNPM_DIR/pnpm-argv.log"
 cat >"$FAKE_PNPM_DIR/pnpm" <<'FAKE_PNPM'
@@ -124,12 +104,10 @@ export FAKE_PNPM_ARGV_FILE
 export PATH="$FAKE_PNPM_DIR:$PATH"
 
 # --- フェイク $HOME --------------------------------------------------------------
-# entrypoint は store-dir 設定を $HOME/.config/pnpm/config.yaml へ直接書く。
-# 実 HOME のまま走らせると、テスト実行のたびに実ユーザーの pnpm グローバル
-# 設定が消える tmpdir を指す値で上書きされる (上記フェイク pnpm の節で踏んだ
-# 事故と同型)。テスト全体で HOME を専用 tmpdir へ差し替える。上の bare repo
-# 群は per-repo で user.email / user.name を明示しており、実 HOME の
-# ~/.gitconfig に依存しない。
+# entrypoint は store-dir 設定を $HOME/.config/pnpm/config.yaml へ直接書く。実 HOME の
+# まま走らせると実ユーザーの pnpm グローバル設定が消える tmpdir を指す値で上書きされる
+# ので、テスト全体で HOME を専用 tmpdir へ差し替える。上の bare repo 群は per-repo で
+# user.email / user.name を明示しており、実 HOME の ~/.gitconfig に依存しない。
 FAKE_HOME="$(mktemp -d)"
 export HOME="$FAKE_HOME"
 
@@ -183,10 +161,7 @@ for bad_key_line in '../etc/passwd=x' 'A/B=x' '1FOO=x' 'FOO-BAR=x'; do
 	rm -rf "$t"
 done
 
-# --- 4b. パース失敗メッセージに入力行が出ない (regression: 入力行を反射しない) ----------
-#     '=' を含まない目印文字列だけの行を与え、stderr にその文字列そのものが
-#     現れないことを確認する。broker の出力が壊れて secret 本体がそのまま
-#     この行に来た場合でも、値を stderr へ反射しないことを保証する。
+# --- 4b. パース失敗メッセージに入力行が出ない ----------
 t="$(mktemp -d)"
 make_entrypoint "$t"
 marker="SUPERSECRETVALUE_NO_EQUALS_$$"
@@ -199,9 +174,7 @@ else
 fi
 rm -rf "$t"
 
-# --- 4c. 不正な鍵名のメッセージに鍵名が出ない (regression: 鍵名を反射しない) ----------
-#     不正な鍵名 (数字始まり) に目印文字列を含めて与え、stderr にその
-#     文字列が現れないことを確認する。
+# --- 4c. 不正な鍵名のメッセージに鍵名が出ない ----------
 t="$(mktemp -d)"
 make_entrypoint "$t"
 marker="SUPERSECRETKEYVALUE_$$"
@@ -215,10 +188,7 @@ fi
 rm -rf "$t"
 
 # --- 4d. GIT_REPO に資格情報を埋めた URL -> 非ゼロ終了、トークンは出力しない ----
-#     URL に埋めた資格情報は remote set-url により .git/config へ残り、
-#     exec 後の信頼しないコードから `git config remote.origin.url` で読める。
-#     この拒否は remote 設定より前 (git 操作より前) に置いているため、git の
-#     有無に関わらず検証できる。
+#     この拒否は git 操作より前にあるので、git の有無に関わらず検証できる。
 t="$(mktemp -d)"
 make_entrypoint "$t"
 token_marker="ghp_TOKENMARKER_$$"
@@ -236,11 +206,9 @@ fi
 rm -rf "$t"
 
 # --- 4e. ssh 形式の GIT_REPO は資格情報チェックに引っかからない -----------------
-#     git@github.com:owner/repo.git は "://" を含まないため *://*@* に一致
-#     しない。ここでは fetch できない URL なので最終的には失敗するが、その
-#     失敗が「資格情報が埋まっている」ではないことだけを確認する。
-#     GIT_SSH_COMMAND=/bin/false を渡して、テストが実際に ssh (名前解決や
-#     ホスト鍵の確認) を試みないようにする。
+#     fetch できない URL なので最終的には失敗するが、その失敗が「資格情報が
+#     埋まっている」ではないことだけを確認する。GIT_SSH_COMMAND=/bin/false で、
+#     実際に ssh (名前解決やホスト鍵の確認) を試みないようにする。
 t="$(mktemp -d)"
 make_entrypoint "$t"
 out="$(printf 'FOO=bar\n' |
@@ -254,9 +222,8 @@ fi
 rm -rf "$t"
 
 # --- 5. 引数なし -> 非ゼロ終了 (git 操作を伴わずに検証可能な範囲だけ確認) -------
-#     GIT_REPO/GIT_REF が実在しないとこのテストは git fetch の段で失敗して
-#     しまい「引数なし」の検証にならないため、bare repo が使えるときだけ
-#     実施する。
+#     GIT_REPO/GIT_REF が実在しないと git fetch の段で失敗して「引数なし」の
+#     検証にならないため、bare repo が使えるときだけ実施する。
 if [ "$HAVE_GIT" -eq 1 ]; then
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
@@ -366,7 +333,11 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	fi
 	rm -rf "$t"
 
-	# 10. /src が非空・.git 無しの状態 (前回失敗の残骸) から復帰できる
+	# 10〜12 は /src が再利用された状態からの復元を見る。今の構成では /src は tmpfs
+	# で毎回空なので実運用の経路ではなく、前提が崩れても壊れないための多重防御
+	# (README「復元の三段階は重複ではない」) を拾う。テストの作業ツリーは tmpfs でない
+	# ので、tmpfs 自己検査は警告で続行し、復元の段だけが走る。
+	# 10. /src が非空・.git 無しの残骸からでも復帰できる (init + fetch にしている理由)
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	mkdir -p "$t/src/leftover-dir"
@@ -381,8 +352,7 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	fi
 	rm -rf "$t"
 
-	# 11. remote 再実行時の冪等性 (volume 再利用): 二回連続で実行しても
-	#     成功し、remote origin の URL が指定どおりであること。
+	# 11. 二回連続で実行しても成功し、remote origin の URL が指定どおりである (set-url の冪等性)
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	printf 'FOO=bar\n' |
@@ -398,12 +368,8 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	fi
 	rm -rf "$t"
 
-	# 12. named volume 再利用時に tracked file の改変が復元される
-	#     (regression)。一度 entrypoint を走らせた後、
-	#     /src 内の tracked file を書き換え、同じ GIT_REF で再実行し、
-	#     内容が ref のものへ戻っていることを確認する。`checkout --detach`
-	#     単体では HEAD が既に同じ commit を指していると working tree を
-	#     復元しないため、`reset --hard` を欠くとこのテストは落ちる。
+	# 12. tracked file の改変が復元される。`checkout --detach` 単体では HEAD が既に
+	#     同じ commit だと working tree を復元しないので、`reset --hard` を欠くと落ちる。
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	printf 'FOO=bar\n' |
@@ -420,18 +386,9 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	fi
 	rm -rf "$t"
 
-	# 13. 存在しない ref -> 非ゼロ終了、かつ原因の読み取れるメッセージが出る
-	#     (regression: バグ4)。修正前は GIT_REF が commit として解決
-	#     できないとき、`git checkout --detach --force "$GIT_REF"` が
-	#     ref 解決に失敗した結果 $GIT_REF をパス引数と解釈し、
-	#     "fatal: git checkout: --detach does not take a path argument
-	#     '<ref>'" という、原因 (指定 ref が存在しない) の読み取れない
-	#     メッセージで落ちていた。fetch 直後に `rev-parse --verify` で
-	#     解決可能性を検証し、"does not resolve" という明示的なメッセージ
-	#     で落ちるようにした。
-	#     40 桁 hex 形式 (完全な sha の書式検査を通過する値) だが repo に
-	#     存在しない sha を使う。書式検査 (下の 15〜18) とは別の経路
-	#     (rev-parse --verify の解決失敗) を切り分けて検証するため。
+	# 13. 存在しない ref -> 非ゼロ終了、かつ原因の読み取れるメッセージが出る。
+	#     書式検査 (下の 15〜18) とは別の経路 (rev-parse --verify の解決失敗) を
+	#     切り分けるため、書式検査は通るが repo に存在しない 40 桁 hex を使う。
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	out="$(printf 'FOO=bar\n' |
@@ -446,14 +403,9 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	fi
 	rm -rf "$t"
 
-	# 14. entrypoint が pnpm の store を /src (node_modules と同一の
-	#     tmpfs) へ向けている (regression: store を /src へ向ける)。
-	#     pnpm を起動せず $HOME/.config/pnpm/config.yaml へ直書きする
-	#     (self-switch 対策) ため、ファイル内容を検証し、あわせて pnpm が
+	# 14. store が /src (node_modules と同一の tmpfs) の下に向いている。pnpm を起動
+	#     せず設定ファイルへ直書きするので、ファイル内容を検証し、あわせて pnpm が
 	#     一度も呼ばれないこと (フェイク pnpm が tripwire) を確認する。
-	#     store がこの sed 置換後の /src の下にあることまで確認することで、
-	#     「同一 tmpfs に置く」という要件 (別マウントだとハードリンクが
-	#     張れず RAM が倍になる) を、パス文字列のレベルで裏付ける。
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	: >"$FAKE_PNPM_ARGV_FILE"
@@ -466,9 +418,7 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	else
 		ng "entrypoint が config.yaml 直書きで store を <tmpfs 上の /src> へ向ける (got: $yaml)"
 	fi
-	# self-switch した v10 系の install は config.yaml ではなく rc (ini) を
-	# 読む (実機 install で実測。regression: config.yaml 単独に削って
-	# 実機の pnpm install が既定 store の ENOENT で死んだ)。
+	# self-switch した v10 系の install は config.yaml ではなく rc (ini) を読む。
 	rcfile="$(cat "$HOME/.config/pnpm/rc" 2>/dev/null)"
 	if [ "$rcfile" = "store-dir=$t/src/.pnpm-store" ]; then
 		ok "entrypoint が rc (ini) にも同じ store を書く (v10 系 install 用)"
@@ -482,15 +432,13 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	fi
 	rm -rf "$t"
 
-	# 15〜16 は "origin/main" を可変 ref の例として使う。ローカル repo に
-	# は remote-tracking ref (refs/remotes/origin/main) しか無く、単なる
-	# "main" は `git rev-parse --verify` の探索順に一致しないため解決
-	# できない。16 は警告後に rev-parse まで到達する経路を検証したいので、
-	# 実際に解決できる非 sha ref を使う必要がある。
+	# 15〜16 は "origin/main" を可変 ref の例として使う。ローカル repo には
+	# remote-tracking ref (refs/remotes/origin/main) しか無く、単なる "main" は
+	# `git rev-parse --verify` で解決できない。16 は警告後に rev-parse まで到達する
+	# 経路を見るので、実際に解決できる非 sha ref が要る。
 
 	# 15. 40 桁 hex でない GIT_REF は既定で非ゼロ終了し、
 	#     PROD_ALLOW_MUTABLE_REF に言及したメッセージが出る
-	#     (完全な 40 桁の sha を強制し、PROD_ALLOW_MUTABLE_REF=1 でだけ緩める)。
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	out="$(printf 'FOO=bar\n' |
@@ -501,10 +449,8 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	else
 		ng "40 桁 hex でない GIT_REF -> 既定で非ゼロ終了 (PROD_ALLOW_MUTABLE_REF に言及) (rc=$rc out=$out)"
 	fi
-	# この検査は fetch 後・checkout 前に置く設計なので、
-	# 拒否された時点で /src/.git 自体は既に (init + fetch により) 存在
-	# する。ここで検証しているのは「拒否されること」であって「git 操作が
-	# 一切走らないこと」ではない。
+	# 拒否は fetch の後・checkout の前なので、この時点で /src/.git は既にある。
+	# 見ているのは記録が書かれないことで、git 操作が走らないことではない。
 	if [ ! -e "$t/prod-ref" ]; then
 		ok "40 桁 hex でない GIT_REF が拒否されたとき /run/prod-ref は書かれない (拒否は記録より前)"
 	else
@@ -520,9 +466,8 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 		env GIT_REPO="$BARE_REPO" GIT_REF="origin/main" PROD_ALLOW_MUTABLE_REF=1 \
 			"$t/entrypoint.sh" true 2>&1)"
 	rc=$?
-	# grep 対象を "WARNING: GIT_REF" に限定する: tmpfs 自己検査も
-	# WARNING を出しうる (テスト環境では /proc/mounts に該当行が無いため
-	# 必ず出る) ので、単なる "WARNING" では可変 ref の警告を検証できない。
+	# grep 対象を "WARNING: GIT_REF" に限定する: tmpfs 自己検査もテスト環境では
+	# (/proc/mounts に該当行が無いため) 必ず WARNING を出す。
 	if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "WARNING: GIT_REF"; then
 		ok "PROD_ALLOW_MUTABLE_REF=1 -> 警告付きで続行する (exit 0)"
 	else
@@ -531,10 +476,7 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	rm -rf "$t"
 
 	# 17. 40 桁 hex の GIT_REF は脱出口 (PROD_ALLOW_MUTABLE_REF) なしで通る。
-	#     既存の正常系 (6 番) は同じ COMMIT_SHA を使っているが、ここでは
-	#     「可変 ref の警告が出ない」ことまで明示的に確認する
-	#     (tmpfs 自己検査の WARNING とは別物なので、16 と同様に
-	#     "WARNING: GIT_REF" に限定して見る)。
+	#     16 と同様に "WARNING: GIT_REF" に限定して、可変 ref の警告が出ないことを見る。
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	out="$(printf 'FOO=bar\n' |
@@ -547,9 +489,7 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	fi
 	rm -rf "$t"
 
-	# 18. /run/prod-ref (相当のファイル) が作られ、GIT_REF / GIT_COMMIT /
-	#     MUTABLE_REF の3行が書かれ、mode 644 であること。stderr に
-	#     "resolved to <sha>" が出ること。
+	# 18. /run/prod-ref (相当のファイル) の内容と mode、stderr の "resolved to <sha>"
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	out="$(printf 'FOO=bar\n' |
@@ -587,19 +527,12 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	fi
 	rm -rf "$t"
 
-	# 19. 40 桁 hex を「名前」とする ref があっても、それが sha として実行
-	#     されない。dev (信頼しない側) は 40 桁 hex を名前とするブランチ/
-	#     タグを push でき、その hex に対応するオブジェクトは存在しない、
-	#     という状態を作れる。書式検査は通る (mutable=0) ので、もし
-	#     rev-parse が ref 側へフォールバックして解決すると、可変 ref の
-	#     内容が immutable として実行され /run/prod-ref にも MUTABLE_REF=0
-	#     と記録されてしまう。
-	#
-	#     git 2.39 では 40 桁 hex の refname は rev-parse 側が無視する
-	#     ("refname ... is ambiguous" の警告付きで解決失敗) ため、この
-	#     入力は entrypoint 側の一致検査ではなく "does not resolve" で
-	#     落ちる。どちらの経路で落ちるかは git の版に依存するので、ここで
-	#     固定するのは「非ゼロ終了し、記録も残らない」ことにする。
+	# 19. 40 桁 hex を「名前」とするブランチ/タグがあっても、それが sha として実行
+	#     されない。git 2.39 では 40 桁 hex の refname は rev-parse 側が無視する
+	#     ("refname ... is ambiguous" の警告付きで解決失敗) ので "does not resolve"
+	#     で落ちる。rev-parse の解決失敗と entrypoint 側の一致検査のどちらで落ちるかは
+	#     git の版に依存するので、固定するのは「非ゼロ終了し、記録も残らない」ことだけ
+	#     にする。
 	HEX_ROOT="$(mktemp -d)"
 	HEX_REPO="$HEX_ROOT/upstream.git"
 	HEX_REF="0123456789abcdef0123456789abcdef01234567"
@@ -625,10 +558,8 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	fi
 	rm -rf "$HEX_ROOT"
 
-	# 20. 大文字混じりの完全 commit sha が誤って拒否されない。書式検査は
-	#     [0-9a-fA-F] を許すため大文字の sha が渡されうる一方、git が返す
-	#     sha は常に小文字であり、19 で入れた一致検査を素朴に書くとここで
-	#     偽陽性になる (小文字へ畳んでから比較している)。
+	# 20. 大文字混じりの完全 commit sha が誤って拒否されない。git が返す sha は常に
+	#     小文字なので、一致検査を素朴に書くとここで偽陽性になる。
 	UPPER_SHA="$(printf '%s' "$COMMIT_SHA" | tr 'a-f' 'A-F')"
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
@@ -642,15 +573,13 @@ if [ "$HAVE_GIT" -eq 1 ]; then
 	fi
 	rm -rf "$t"
 
-	# 21. tmpfs 自己検査: /proc/mounts に該当行が無い状況 (テスト環境その
-	#     もの。entrypoint のコピーは /src を tmpdir 配下へ書き換えてある
-	#     ため、どんなホストでも mountpoint には一致しない) で、WARNING を
-	#     出しつつ続行すること。黙ってスキップしないことがこの検査の要件。
+	# 21. tmpfs 自己検査: /proc/mounts に該当行が無い状況 (テスト環境そのもの。
+	#     /src を tmpdir 配下へ書き換えてあるので、どんなホストでも一致しない) で、
+	#     WARNING を出しつつ続行すること。
 	#
-	#     secret 側の検査対象が "/run" 直書きではなく secret の置き場
-	#     (sed 置換対象) の親として導出されていることも、ここで一緒に
-	#     押さえる: 直書きに戻ると、/run が非 tmpfs の mountpoint として
-	#     現れるホストでこのテストが実行環境依存で落ちる。
+	#     secret 側の検査対象が "/run" 直書きでなく secret の置き場の親として導出
+	#     されていることも、ここで押さえる: 直書きに戻ると、/run が非 tmpfs の
+	#     mountpoint として現れるホストでこのテストが環境依存で落ちる。
 	t="$(mktemp -d)"
 	make_entrypoint "$t"
 	out="$(printf 'FOO=bar\n' |

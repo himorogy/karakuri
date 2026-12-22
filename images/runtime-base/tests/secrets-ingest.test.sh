@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
 #
 # bin/secrets-ingest.sh (stdin の dotenv 取込) を docker なしで検証する。
-#
-# 取込スクリプトは /run/secrets を絶対パスでハードコードしているため、
-# shim.test.sh と同じ考え方で、テストごとに一意な tmpdir へ sed で
-# 書き換えたコピーを使う。方言の正常系 (値中の '='、引用符剥がし、CRLF、
-# 空行・コメント無視) と異常系 ('=' 無し行、不正鍵名、export 接頭辞、
-# 空値、取込 0 件)、および「エラー時に入力行の内容が stderr に反射され
-# ない」ことを見る。
-#
+# 取込スクリプトは /run/secrets を絶対パスでハードコードしているため、shim.test.sh
+# と同じく、テストごとに一意な tmpdir へ sed で書き換えたコピーを使う。
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,8 +21,6 @@ ng() {
 	printf '  FAIL %s\n' "$1" >&2
 }
 
-# make_ingest <tmpdir> -> $tmpdir/secrets-ingest.sh に、/run/secrets を
-# tmpdir 配下へ差し替えたコピーを作る。
 make_ingest() {
 	local dir="$1"
 	mkdir -p "$dir/secrets"
@@ -65,9 +57,8 @@ else
 	ng "正常系: 取込完了時に鍵名だけの 1 行が stderr に出る (err=$err)"
 fi
 
-# 否定対照 (値の非漏えい): 鍵名は出るが、値は stderr のどこにも出ない。
-# 値の目印文字列がファイルには書かれている (= 目印がパーサを実際に通過
-# した) ことを併せて確かめ、「grep 対象の取り違えで緑」を防ぐ。
+# 否定対照: 値の目印文字列がファイルには書かれている (= パーサを実際に通過した)
+# ことも確かめ、「grep 対象の取り違えで緑」を防ぐ。
 if printf '%s\n' "$err" | grep -q "tok-value\|cf-value"; then
 	ng "正常系: stderr に値が出ない (err=$err)"
 else
@@ -156,8 +147,6 @@ for bad_key_line in '../etc/passwd=x' 'A/B=x' '1FOO=x' 'FOO-BAR=x'; do
 done
 
 # --- 8. 'export ' 接頭辞は非対応 -> 非ゼロ終了 -----------------------------------
-#     方言は 1 行 1 変数の KEY=value のみ。"export FOO=bar" は鍵名が
-#     "export FOO" (空白を含む) になり、鍵名検査で弾かれる。
 t="$(mktemp -d)"
 make_ingest "$t"
 err="$(printf 'export FOO=bar\n' | "$t/secrets-ingest.sh" 2>&1 1>/dev/null)"
@@ -208,9 +197,6 @@ fi
 rm -rf "$t"
 
 # --- 11. エラー時に入力行の内容が stderr に反射されない --------------------------
-#     broker の出力が壊れて "KEY=" の形になっていない場合、その行は secret
-#     本体そのものでありうる。目印文字列を含む壊れた行を与え、stderr に
-#     その文字列そのものが現れないことを確認する。
 t="$(mktemp -d)"
 make_ingest "$t"
 marker="SUPERSECRETVALUE_NO_EQUALS_$$"
@@ -223,7 +209,7 @@ else
 fi
 rm -rf "$t"
 
-# 不正な鍵名の場合も同様に、鍵名 (これも壊れた入力の断片) を反射しない。
+# 不正な鍵名も、壊れた入力の断片なので反射しない。
 t="$(mktemp -d)"
 make_ingest "$t"
 marker="SUPERSECRETKEYVALUE_$$"
@@ -237,8 +223,6 @@ fi
 rm -rf "$t"
 
 # --- 12. 再実行は上書き (冪等) ---------------------------------------------------
-#     dev への注入はコンテナを起動するたびに打ち直す運用であり、二回目の
-#     実行が「既にある」で失敗したり古い値を残したりしないこと。
 t="$(mktemp -d)"
 make_ingest "$t"
 printf 'FOO=first\n' | "$t/secrets-ingest.sh" 2>/dev/null
