@@ -261,8 +261,7 @@ git push origin devcontainer-base-v4.0.0
 検証で落ちる。プレリリース（`-rc.1` など）も弾かれる。試作は `workflow_dispatch` の
 `:edge` を使う。
 
-npm パッケージのリリースタグ（`@himorogy/env-guard@0.1.0`、
-[secure-publish.md](../../docs/secure-publish.md) §4.4）と形式を分けているのは、
+npm パッケージのリリースタグ（`@himorogy/env-guard@0.1.0`）と形式を分けているのは、
 **公開先のレジストリが違う**ため。npm への公開は実質取り消せないが、GHCR は版の削除も
 タグの付け替えもできる。取り消し可能性が違うものを、タグ名の時点で区別している。
 
@@ -398,9 +397,8 @@ fork からの PR では `GITHUB_TOKEN` が read-only に制限され、login / 
 
 **`docker/*` の action を 5 つ使っている。** リポジトリの action 許可リストに明示的に
 載せたうえで、commit SHA で固定している。`packages: write` を持つジョブで第三者の
-コードを動かすことになり、[`docs/secure-publish.md`](../../docs/secure-publish.md) §4.3 の
-原則から外れる。判断の根拠と、ネイティブ arm64 ランナーへの移行でこれを外す道筋は
-同 §4.6。
+コードを動かすことになり、原則から外れる。判断の根拠と、ネイティブ arm64 ランナーへの
+移行でこれを外す道筋は [`docs/conventions.md`](../../docs/conventions.md) の「公開経路」。
 
 ---
 
