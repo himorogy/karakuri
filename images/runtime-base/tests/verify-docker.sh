@@ -1910,9 +1910,8 @@ measure M10 "4 ケースのまとめ (書式はタスク指示のとおり)" m10
 #
 # dotenvx 2.0.0 は keyring 対応で run / config / get を
 # @dotenvx/primitives 由来の共有 resolver 経由へ付け替えている。shim
-# (shims/dotenvx) が依存する DOTENV_PRIVATE_KEY_* の env 注入経路が 2.19.2
-# でも従来通り効くかが未検証 (images/runtime-base/Dockerfile のコメント
-# 参照)。
+# (shims/dotenvx) が依存する DOTENV_PRIVATE_KEY_* の env 注入経路が、
+# Dockerfile が焼く 2.x でも従来通り効くかを測る。
 #
 # 推測: `dotenvx encrypt -f <file>` は既存の平文 KEY=value 行をその場で
 # 暗号化し、同じディレクトリの .env.keys に DOTENV_PRIVATE_KEY_<NAME>=…
@@ -1924,6 +1923,10 @@ measure M10 "4 ケースのまとめ (書式はタスク指示のとおり)" m10
 # =============================================================================
 echo
 echo "=== M3: dotenvx 2.x の環境変数注入 ==="
+
+# 測った dotenvx の版を実行ログに残す (M3・M4 共通)。
+m3_dotenvx_version() { docker run --rm "$IMG" /opt/tools/bin/dotenvx --version; }
+measure M3 "イメージ内の dotenvx の版" m3_dotenvx_version
 
 # 1. 環境変数 DOTENV_PRIVATE_KEY_TEST を直接与えて get / run が復号できるか
 #    (shim を経由しない、/opt/tools/bin の実体を直接呼ぶ)。
@@ -2012,8 +2015,8 @@ measure M3 "DOTENV_PRIVATE_KEY_LOCAL + _TEST 同居時、-f .env.test が正し�
 # M4: dotenvx 1.x で暗号化したファイルを 2.x が復号できるか
 #
 # 既存 4 repo は enclave-env の peer range ^1.63.0 下で運用中。runtime-base
-# は dotenvx 2.19.2 を焼くため、1.x で暗号化された .env.* が 2.x でそのまま
-# 読めるかが移行可否を左右する。
+# は dotenvx 2.x (Dockerfile の DOTENVX_VERSION) を焼くため、1.x で暗号化された
+# .env.* が 2.x でそのまま読めるかが移行可否を左右する。
 #
 # 暗号化はランナー側 (コンテナ外) で npx @dotenvx/dotenvx@1.75.1 を使って
 # 行う。ネットワークで npm レジストリから 1.75.1 を取得するため、CI /
@@ -2054,12 +2057,12 @@ m4_legacy_decrypt() {
 		-e DOTENV_PRIVATE_KEY_LEGACY="$key" \
 		"$IMG" dotenvx get -f .env.legacy FOO 2>&1)" || rc=$?
 	if [ "$rc" -eq 0 ] && [ "$out" = "legacy-value" ]; then
-		echo "OK: 1.75.1 で暗号化したファイルを 2.19.2 が復号できた (FOO=$out)"
+		echo "OK: 1.75.1 で暗号化したファイルを焼き込み版の 2.x が復号できた (FOO=$out)"
 	else
 		echo "FAILED (rc=$rc): $out"
 	fi
 }
-measure M4 "dotenvx 1.75.1 で暗号化したファイルを 2.19.2 が DOTENV_PRIVATE_KEY_* env var で復号できるか" m4_legacy_decrypt
+measure M4 "dotenvx 1.75.1 で暗号化したファイルを焼き込み版の 2.x が DOTENV_PRIVATE_KEY_* env var で復号できるか" m4_legacy_decrypt
 
 
 # =============================================================================
