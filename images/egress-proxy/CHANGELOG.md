@@ -7,6 +7,12 @@ runtime-base を使わない利用者は、スクリプトと雛形を自分の�
 版を上げるときは、sidecar とそのコンテナの両方を同じ digest で建て直す必要がある。
 手順は [egress-guard の README](../shared/egress-guard/README.md#セットアップ) の「セットアップ」を参照。
 
+## egress-proxy-v2.0.0
+
+- **土台を `debian:bookworm-slim` から `debian:trixie-slim` へ上げた。** 同梱の squid もメジャー版が変わる（bookworm は 5.7、trixie は 6.13）。アクセスログなど利用側が読む面に触れうるため、メジャー版を上げた。
+
+  **移行手順:** `FROM ghcr.io/himorogy/egress-proxy:1` を `:2` へ書き換える。`:1` は更新されない。`COPY --from` で `init-project-firewall.sh` と雛形を取り込んでいる利用者は、`:2` の digest に差し替えたうえで、sidecar とコンテナの両方を同じ digest で建て直す。
+
 ## egress-proxy-v1.2.0
 
 - **`allowDomains` の値にポートと IPv4 アドレスを書けるようにした。** `db.example.com:5432`、`.example.com:8080`、`203.0.113.5:22`、`db.example.com:5432-5440`（範囲は両端を含む）のように書くと、proxy がその組だけを CONNECT と平文 HTTP の両方で許可する。ポートの無い値は今までどおり 443 の CONNECT と 80 の平文 HTTP である。private 帯の IPv4、IPv6、CIDR、不正なポート、`layer: "l3"` と version 1 でのポート付きの値と IPv4 は設定の検証で拒否される。

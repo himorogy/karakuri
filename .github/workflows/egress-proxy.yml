@@ -2,7 +2,7 @@ name: egress-proxy
 
 # images/egress-proxy のマルチアーキビルドと GHCR への push。
 #
-# main への push はトリガーにしていない。浮動タグ :1 を参照する運用では
+# main への push はトリガーにしていない。浮動タグ（:N）を参照する運用では
 # 利用側が引くのはリリースタグだけで、main の各コミットを GHCR に積む必要がないため。
 #
 # action は全て commit SHA で固定する。タグは移動しうるため、上流が侵害されたときに
@@ -137,7 +137,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
-          # ベースの debian:bookworm-slim を毎回引き直す。
+          # ベースイメージを毎回引き直す。
           # ランナー上の古いレイヤに引きずられないため。
           pull: true
           cache-from: type=gha

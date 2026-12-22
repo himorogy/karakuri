@@ -1,7 +1,7 @@
 # egress-proxy — prebuilt L7 sidecar image. See README.md; the reason for each
 # squid setting is in squid.conf's comments.
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 # Recommended packages are left out. jq is the only external command
 # --print-proxy-acl and egress-proxy-bake use; bash is already part of the

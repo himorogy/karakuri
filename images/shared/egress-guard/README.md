@@ -124,7 +124,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 #    digest まで固定する。このスクリプトは root 所有の /usr/local/bin に置かれ、
 #    4 のパスワードなし sudo の対象になる。タグのまま追従させると、イメージ側の
 #    更新がそのままコンテナ内 root でのコード実行になる。
-COPY --from=ghcr.io/himorogy/egress-proxy:1@sha256:<digest> \
+COPY --from=ghcr.io/himorogy/egress-proxy:2@sha256:<digest> \
      /usr/local/bin/init-project-firewall.sh /usr/local/bin/init-project-firewall.sh
 RUN chown root:root /usr/local/bin/init-project-firewall.sh \
   && chmod 755 /usr/local/bin/init-project-firewall.sh
@@ -146,7 +146,7 @@ USER node
 雛形（`firewall.json` / `firewall.audit.json` / `firewall.example.json`）も同じイメージの `/usr/share/egress-guard/templates/` から取り出せます。
 
 ```dockerfile
-COPY --from=ghcr.io/himorogy/egress-proxy:1@sha256:<digest> /usr/share/egress-guard/templates/ /usr/share/egress-guard/templates/
+COPY --from=ghcr.io/himorogy/egress-proxy:2@sha256:<digest> /usr/share/egress-guard/templates/ /usr/share/egress-guard/templates/
 ```
 
 **runtime-base（devcontainer-base）を使う場合、スクリプトは既に焼かれているので 2 は要りません。**
@@ -339,7 +339,7 @@ services:
   egress-proxy:
     build:
       dockerfile_inline: |
-        FROM ghcr.io/himorogy/egress-proxy:1
+        FROM ghcr.io/himorogy/egress-proxy:2
         COPY firewall.json /firewall.json
         RUN egress-proxy-bake /firewall.json
 ```
