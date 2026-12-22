@@ -1,7 +1,8 @@
 name: Registry Monitor
 
 # レジストリ上の版とリポジトリの状態を毎日照合し、経路を通らずに
-# 公開された版を検出する。判定の意味は docs/secure-publish.md §6 を参照。
+# 公開された版を検出する。タグとの照合は補助で、版の内容は保証しない。
+# 出所の主たる証明は provenance で、利用者が npm audit signatures で検証できる。
 #
 # あわせて runtime-base / devcontainer-base が pin している全ての版が、上流の
 # 最新から遅れていないかも見る。base の再ビルドは手動のため、上げ忘れを
@@ -36,17 +37,9 @@ jobs:
         run: |
           set -eu
 
-          # 単一パッケージ時代に v<ver> 形式で打たれたタグ。
-          # 新形式 <pkg>@<ver> へ移行済みなので、これ以上は増えない。
-          # v<ver> を無条件に受け入れると、パッケージが増えた今は
-          # 別パッケージの同じ版数に当たってしまう（egress-guard 0.2.0 が
-          # enclave-env の v0.2.0 で「タグあり」と判定される）ため、
-          # 対象を明示的に列挙する。
-          LEGACY_TAGGED="@himorogy/enclave-env@0.2.0 @himorogy/enclave-env@0.2.1"
-
           # trusted publisher を登録する前に手で公開した初版。タグも
-          # provenance も後から付けられない。出典は docs/secure-publish.md §7.4。
-          # LEGACY_TAGGED と違い、当たった版はタグ照合の対象から外す。
+          # provenance も後から付けられない。未公開のパッケージには信頼された公開元を
+          # 登録できないので、初版は手で公開するしかない。
           MANUAL_FIRST="@himorogy/env-guard@0.1.0"
 
           STATUS="ok"
@@ -274,14 +267,6 @@ jobs:
 
               case " ${MANUAL_FIRST} " in
                 *" ${PACKAGE}@${v} "*) continue ;;
-              esac
-
-              case " ${LEGACY_TAGGED} " in
-                *" ${PACKAGE}@${v} "*)
-                  if git rev-parse -q --verify "refs/tags/v${v}" >/dev/null; then
-                    continue
-                  fi
-                  ;;
               esac
 
               UNTAGGED="${UNTAGGED}${v} "
