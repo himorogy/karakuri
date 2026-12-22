@@ -4,7 +4,6 @@ type: docs
 base: main
 targets:
   - images/runtime-base/Dockerfile
-  - images/runtime-base/.dockerignore
   - images/runtime-base/bin/git-askpass
   - images/runtime-base/bin/git-auth-check
   - images/runtime-base/bin/git-credential-gh-token
@@ -14,8 +13,6 @@ targets:
   - images/runtime-base/shims/dotenvx
   - images/runtime-base/shims/gh
   - images/runtime-base/shims/wrangler
-  - images/runtime-base/templates/project/env-guard.conf
-  - images/runtime-base/templates/project/env-guard.yml
   - images/runtime-base/tests/distributed-file-modes.test.sh
   - images/runtime-base/tests/entrypoint.test.sh
   - images/runtime-base/tests/env-guard.test.sh

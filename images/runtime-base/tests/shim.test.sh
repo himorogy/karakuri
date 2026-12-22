@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
 #
-# shims/{wrangler,gh,dotenvx} の三値意味論 (存在→注入 / 空→エラー /
-# 不在→素通し) を docker なしで検証する。
-#
-# shim は /run/secrets/<VAR> と /opt/tools/bin/<name> を絶対パスで
-# ハードコードしているため、実際のコンテナ外でそのまま実行すると
-# ホストの /run や /opt を触ってしまう。そこで shim を tmpdir へ
-# sed でコピーし、両方のパスをテストごとに一意な tmpdir 配下へ
-# 書き換えてから実行する。実体バイナリの代わりには、呼び出された
-# ことと引き継いだ環境変数を可視化するだけのフェイクスクリプトを置く。
-#
+# shims/{wrangler,gh,dotenvx} を docker なしで検証する。
+# shim は /run/secrets/<VAR> と /opt/tools/bin/<name> を絶対パスでハードコードして
+# いるため、tmpdir へ sed でコピーして両方のパスをテストごとに一意な tmpdir 配下へ
+# 書き換えてから実行する。実体バイナリの代わりには、呼ばれたことと引き継いだ環境
+# 変数を可視化するだけのフェイクスクリプトを置く。
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -41,8 +36,6 @@ if [ "$(id -u)" -eq 0 ]; then
 	IS_ROOT=1
 fi
 
-# make_shim <name> <tmpdir> -> $tmpdir/bin/<name> に、/run/secrets と
-# /opt/tools/bin を tmpdir 配下へ差し替えたコピーを作る。
 make_shim() {
 	local name="$1" dir="$2"
 	mkdir -p "$dir/bin" "$dir/secrets" "$dir/tools"
@@ -53,9 +46,6 @@ make_shim() {
 	chmod +x "$dir/bin/$name"
 }
 
-# fake_real <name> <tmpdir> -> $tmpdir/tools/<name> に、呼ばれたことと
-# 引き継いだ環境を可視化するだけのフェイク実体を置く。実際の wrangler /
-# gh / dotenvx を呼ぶ必要はなく、shim が何をどう注入したかだけが焦点。
 fake_real() {
 	local name="$1" dir="$2"
 	mkdir -p "$dir/tools"
@@ -68,7 +58,6 @@ fake_real() {
 }
 
 # --- wrangler / gh: 共通パターンの三値意味論 ----------------------------------
-# check_var_shim <shim名> <secret変数名>
 check_var_shim() {
 	local name="$1" var="$2" t out rc
 
@@ -108,8 +97,7 @@ check_var_shim() {
 	fi
 	rm -rf "$t"
 
-	# 3. secret ファイルが不在 -> 素通しし、呼び出し元の環境変数がそのまま
-	#    引き継がれる (dev container の既存注入方式が env var でも壊れない)
+	# 3. secret ファイルが不在 -> 素通しし、呼び出し元の環境変数がそのまま引き継がれる
 	t="$(mktemp -d)"
 	make_shim "$name" "$t"
 	fake_real "$name" "$t"
@@ -146,11 +134,8 @@ check_var_shim() {
 	fi
 	rm -rf "$t"
 
-	# 5. secret ファイルが存在・非空だが読めない (mode 000) -> 空値注入で
-	#    はなく非ゼロ終了する (regression)。`exec env
-	#    VAR="$(cat "$f")" ...` の形だと cat の失敗が set -e に捕捉されず、
-	#    空値が注入されたまま実体が呼ばれてしまう。root で走ると chmod 000
-	#    でも読めてしまい検証にならないため skip する。
+	# 5. secret ファイルが存在・非空だが読めない (mode 000) -> 空値注入ではなく
+	#    非ゼロ終了する。root では chmod 000 でも読めて検証にならないため skip する。
 	if [ "$IS_ROOT" -eq 1 ]; then
 		skip "$name: secret ファイルが読めない (mode 000) -> 非ゼロ終了 (root のため skip)"
 	else
@@ -176,9 +161,7 @@ check_var_shim gh GH_TOKEN
 # --- dotenvx: DOTENV_PRIVATE_KEY* の汎用ループ --------------------------------
 echo "dotenvx shim"
 
-# 5. DOTENV_PRIVATE_KEY_LOCAL と DOTENV_PRIVATE_KEY_DEVELOPMENT を同時に
-#    置くと両方 export される (dev container で _LOCAL + _DEVELOPMENT が
-#    同居する想定)
+# 5. DOTENV_PRIVATE_KEY_LOCAL と DOTENV_PRIVATE_KEY_DEVELOPMENT を同時に置くと両方 export される
 t="$(mktemp -d)"
 make_shim dotenvx "$t"
 fake_real dotenvx "$t"
@@ -209,7 +192,7 @@ else
 fi
 rm -rf "$t"
 
-# 5b. DOTENV_PRIVATE_KEY_LOCAL (サフィックス有り) 単独 -> 注入される (回帰)
+# 5b. DOTENV_PRIVATE_KEY_LOCAL (サフィックス有り) 単独 -> 注入される
 t="$(mktemp -d)"
 make_shim dotenvx "$t"
 fake_real dotenvx "$t"
@@ -326,10 +309,8 @@ else
 fi
 rm -rf "$t"
 
-# 9. secret ファイルが存在・非空だが読めない (mode 000) -> 空値注入では
-#    なく非ゼロ終了する (regression)。`export "NAME=$(cat
-#    "$f")"` の形だと cat の失敗が set -e に捕捉されない。root で走ると
-#    chmod 000 でも読めてしまい検証にならないため skip する。
+# 9. secret ファイルが存在・非空だが読めない (mode 000) -> 空値注入ではなく
+#    非ゼロ終了する。root では chmod 000 でも読めて検証にならないため skip する。
 if [ "$IS_ROOT" -eq 1 ]; then
 	skip "dotenvx: secret ファイルが読めない (mode 000) -> 非ゼロ終了 (root のため skip)"
 else
@@ -349,18 +330,9 @@ else
 fi
 
 # --- dotenvx: --strict 忘れの警告 ------------------------------------------------
-#
-# dotenvx は復号に失敗しても rc=0 で暗号文をそのまま値として注入する。
-# イメージ側では `--strict` を強制しない (`--convention flow` のような正当な
-# 重ね掛けを壊すため) が、prod 鍵が注入された状態で `--strict` 無しの run が
-# 走ったときは黙らせない、というのがここの仕様。判定は「環境」ではなく
-# 「prod 鍵ファイルが観測できるか」で行う。
 
-# fake_real_argv <name> <tmpdir> -> 受け取った引数を1行1個で出力し、
-# FAKE_REAL_RC で指定された終了コードで抜けるフェイク実体を置く。警告の有無で
-# 実体への引数と rc が変わらないことを見るために使う。終了コードを環境変数で
-# 渡すのは、shim の `exec env -u NODE_OPTIONS ...` が NODE_OPTIONS 以外の
-# 環境をそのまま実体へ引き継ぐため。
+# 終了コードを環境変数 (FAKE_REAL_RC) で渡すのは、shim が NODE_OPTIONS 以外の環境を
+# そのまま実体へ引き継ぐため。
 fake_real_argv() {
 	local name="$1" dir="$2"
 	mkdir -p "$dir/tools"
@@ -386,8 +358,8 @@ if [ "$rc" -eq 0 ] &&
 else
 	ng "dotenvx: prod 鍵注入済み + run + --strict 無し -> 警告が出る (rc=$rc err=$err)"
 fi
-# 警告文は、このリポジトリの外の読者にも意味が通る必要がある。外では参照先が
-# 無い記号 (I6 / R12 / D15 / §4.3 のような) を混ぜないことの回帰確認。
+# 警告文は、このリポジトリの外の読者にも意味が通る必要がある。参照先の無い記号を
+# 混ぜていないことの確認。
 if ! printf '%s\n' "$err" | grep -qE '§|\b[A-Z][0-9]+\b'; then
 	ok "dotenvx: 警告文に設計書内でしか通じない記号が出ない"
 else
@@ -409,9 +381,7 @@ else
 fi
 rm -rf "$t"
 
-# 12. prod 鍵が不在 (dev 相当) + run + --strict 無し -> 警告は出ない。
-#     dev には prod 鍵が来ない設計なので、dev ではこの警告が一度も出ない
-#     ことの確認でもある。
+# 12. prod 鍵が不在 (dev 相当) + run + --strict 無し -> 警告は出ない
 t="$(mktemp -d)"
 make_shim dotenvx "$t"
 fake_real dotenvx "$t"
@@ -425,12 +395,10 @@ else
 fi
 rm -rf "$t"
 
-# 12b. DOTENV_PRIVATE_KEY_PRODUCTION のみ存在 + run + --strict 無し -> 警告が
-#      出る。dotenvx のファイル名規約は .env.prod → _PROD、.env.production →
-#      _PRODUCTION であり、固定名 _PROD の判定では後者の命名を使うプロジェクト
-#      で prod 鍵が注入されているのに警告が黙る (glob 化の回帰確認)。
-#      否定対照は上の 12 が担う: glob を広げすぎて DOTENV_PRIVATE_KEY_* 全体に
-#      一致するようになれば、_DEVELOPMENT のみの 12 が赤くなる。
+# 12b. DOTENV_PRIVATE_KEY_PRODUCTION のみ + run + --strict 無し -> 警告が出る。
+#      .env.production は _PRODUCTION になるので、固定名 _PROD の判定では黙る。
+#      否定対照は 12 が担う: glob を DOTENV_PRIVATE_KEY_* 全体へ広げれば、
+#      _DEVELOPMENT のみの 12 が赤くなる。
 t="$(mktemp -d)"
 make_shim dotenvx "$t"
 fake_real dotenvx "$t"
@@ -447,8 +415,8 @@ fi
 rm -rf "$t"
 
 # 12c. 否定対照: DOTENV_PRIVATE_KEY (無サフィックス) のみ + run + --strict 無し
-#      -> 警告は出ない。prod 判定の glob (DOTENV_PRIVATE_KEY_PROD*) を鍵取り込み
-#      ループと一緒に広げていないことの裏取りであり、保証には載せない。
+#      -> 警告は出ない。prod 判定の glob を鍵取り込みループと一緒に広げていない
+#      ことの裏取り。
 t="$(mktemp -d)"
 make_shim dotenvx "$t"
 fake_real dotenvx "$t"
@@ -462,8 +430,7 @@ else
 fi
 rm -rf "$t"
 
-# 13. 警告は動作を変えない: 警告が出る条件でも出ない条件でも、実体が受け取る
-#     引数と実体の終了コードが同一であること。
+# 13. 警告は動作を変えない: 実体が受け取る引数と終了コードが、警告の有無で同一
 t="$(mktemp -d)"
 make_shim dotenvx "$t"
 fake_real_argv dotenvx "$t"
@@ -483,16 +450,10 @@ fi
 rm -rf "$t"
 
 # --- 明示呼び名 (_ 付き): npm scripts 経由の PATH 先頭 node_modules/.bin 対策 --
-# pnpm/npm は scripts 実行時に node_modules/.bin を PATH 先頭へ差し込むため、
-# 素の名前の shim はプロジェクトローカルのバイナリに負けて迂回される (実測)。
-# _ 付きの名前 (同一ファイルへのリンク) で shim を明示的に通すと、注入後の
-# 実体解決は PATH に任される — ローカル版があればそれが鍵付きで動き、
-# 無ければ遮蔽 shim 経由で実体に落ちる。ここでは node_modules/.bin 相当の
-# ディレクトリを PATH 先頭に置いてその両方を再現する。
+# 理由は shims/wrangler のコメント。node_modules/.bin 相当のディレクトリを PATH
+# 先頭に置いて、ローカル版がある場合と無い場合の両方を再現する。
 echo "explicit-name shims (_wrangler / _dotenvx)"
 
-# fake_local <name> <tmpdir> -> $tmpdir/local/<name> に、プロジェクトローカルの
-# バイナリ (node_modules/.bin 相当) を模したフェイクを置く。
 fake_local() {
 	local name="$1" dir="$2"
 	mkdir -p "$dir/local"

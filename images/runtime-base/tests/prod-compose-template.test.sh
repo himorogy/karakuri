@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-#
-# プレースホルダのままにしておくのは、差し替え忘れを pull の失敗として
-# 顕在化させるためである（host-tools/compose.prod.yaml の image 行を参照）。
 set -uo pipefail
 
 TESTS_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -41,9 +38,6 @@ else
 	ng "テンプレートの image がプレースホルダではない（差し替え忘れが起動失敗として現れなくなる）"
 fi
 
-# 否定対照。上の検査が本当に実 digest を検出するかを、既知の違反を
-# その場で作って確かめる。検査が常に緑を返すだけの状態になっていないことの
-# 確認である。
 probe="$(mktemp)"
 trap 'rm -f "$probe"' EXIT
 sed 's/REPLACE_WITH_ACTUAL_DIGEST/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd/' \

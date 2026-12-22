@@ -1,22 +1,16 @@
 #!/bin/sh
-# /usr/local/bin/git-askpass
-#
 # GIT_ASKPASS の指定元は 2 つある。prod では prod-entrypoint.sh が clone/fetch
-# の直前に設定し、checkout 完了後に GH_TOKEN を破棄して GIT_ASKPASS も unset
-# するため、以降のコード (信頼しない checkout 済みコード) からは呼ばれない。
-# dev では devcontainer-base が ENV へ焼いており、entrypoint を通らないので破棄も
-# されない (dev の git 認証はこれが本線)。
+# の直前に設定し、checkout 後に GH_TOKEN を破棄して unset するので、以降の信頼
+# しないコードからは呼ばれない。dev では devcontainer-base が ENV へ焼いており、
+# entrypoint を通らないので破棄もされない (dev の git 認証はこれが本線)。
 #
-# git がここへ到達するのは credential helper が 1 本も資格情報を返さなかった
-# 場合だけである。github.com は自前の helper が先に確定するので、ここへは来ない
-# (固定の仕組みは images/runtime-base/Dockerfile の ENV GIT_CONFIG_COUNT の
-# 直上)。逆にその固定が外れると、以下の「トークンが無ければ非ゼロ終了」も
-# 発火しなくなる。
+# git がここへ到達するのは credential helper が 1 本も資格情報を返さなかった場合
+# だけで、github.com は自前の helper が先に確定するので来ない (固定の仕組みは
+# images/runtime-base/Dockerfile の ENV GIT_CONFIG_COUNT の直上)。
 #
-# GH_TOKEN が /run/secrets に無いことをここでは許容する。public リポジトリ
-# の fetch はトークンなしでも動くべきで、entrypoint 側で GH_TOKEN の存在を
-# 必須にはしていない。認証が実際に必要な private リポジトリでトークンが
-# 無ければ、ここで非ゼロ終了して認証失敗を顕在化させる。
+# GH_TOKEN が無いことはここでは許容する。public リポジトリの fetch はトークン
+# なしでも動くべきで、entrypoint は GH_TOKEN を必須にしていない。認証が要る
+# private リポジトリでトークンが無ければ、ここで非ゼロ終了して失敗を顕在化させる。
 set -eu
 f=/run/secrets/GH_TOKEN
 case "$1" in
