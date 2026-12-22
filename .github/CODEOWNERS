@@ -7,6 +7,7 @@
 
 /.github/workflows/      @nori-y @erika-abe-dev
 /.github/CODEOWNERS      @nori-y @erika-abe-dev
+/.github/scripts/        @nori-y @erika-abe-dev
 
 # パッケージ名とバージョンは、公開先そのもの。
 /packages/*/package.json @nori-y @erika-abe-dev
