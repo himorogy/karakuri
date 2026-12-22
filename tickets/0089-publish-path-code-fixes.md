@@ -1,5 +1,5 @@
 ---
-status: draft
+status: open
 type: fix
 base: main
 merge: human
@@ -22,21 +22,21 @@ verify: []
 起草のための調査で、コメントではなくコードを直すべきものとして見つかった 2 件を扱う。
 0090 がコメントを剪定する前にコードを直し、剪定が消えるコードのコメントを相手にしないようにする。
 
-行番号は base `9f03be9`。0088 が同じファイルの別の行を書き換えるので、着手時は行の中身で探す。
+行番号は base `47b2710`（0088 のマージ後）。
 
 ### `monitor.yml` の `LEGACY_TAGGED`
 
-`LEGACY_TAGGED`（`:45`）は、単一パッケージの時代に `v<ver>` 形式で打った `@himorogy/enclave-env` のタグを、タグありとして扱うための例外である。
-照合のループは `packages/*/package.json` のうち `private` でないものだけを回る（`:245〜247`）。
+`LEGACY_TAGGED`（`:46`）は、単一パッケージの時代に `v<ver>` 形式で打った `@himorogy/enclave-env` のタグを、タグありとして扱うための例外である。
+照合のループは `packages/*/package.json` のうち `private` でないものだけを回る（`:248〜250`）。
 `packages/` に追跡されているのは `env-guard` だけで、`enclave-env` は廃止済みなので、例外に当たる版がループに現れることは無い。
 
-- `:39〜45` のコメントと `LEGACY_TAGGED` の定義、`:278〜285` の `case` を削る
-- `MANUAL_FIRST`（`:47〜50`）とその `case`（`:274〜276`）は `@himorogy/env-guard@0.1.0` に効いているので残す。`:49` の「LEGACY_TAGGED と違い」の文は比べる相手が無くなるので落とす
+- `:40〜46` のコメントと `LEGACY_TAGGED` の定義、`:281〜287` の `case` を削る
+- `MANUAL_FIRST`（`:48〜52`）とその `case`（`:277〜279`）は `@himorogy/env-guard@0.1.0` に効いているので残す。`:51` の「LEGACY_TAGGED と違い」の文は比べる相手が無くなるので落とす
 
 ### `CODEOWNERS` の `/.github/scripts/`
 
 `CODEOWNERS` の冒頭は「公開経路に触れる変更は、必ずここに挙げた誰かの承認を要する」と書くが、`.github/scripts/` を挙げていない。
-`.github/scripts/check-published-modes.sh` は `release.yml` の build ジョブが tarball の file mode を確かめるのに呼んでおり（`release.yml:178` 付近）、publish ジョブはこのジョブに `needs:` で従属する。
+`.github/scripts/check-published-modes.sh` は `release.yml` の build ジョブが tarball の file mode を確かめるのに呼んでおり（`release.yml:182`）、publish ジョブはこのジョブに `needs:` で従属する。
 スクリプトを書き換えれば、承認を経ずに公開前の検査を外せる。
 
 - `/.github/scripts/` の行を、既存の行と同じ 2 名で足す。テスト（`.github/scripts/tests/`）も同じ行に含まれてよい
