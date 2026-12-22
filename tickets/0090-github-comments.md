@@ -4,7 +4,6 @@ type: docs
 base: main
 merge: human
 targets:
-  - .github/CODEOWNERS
   - .github/workflows/ci.yml
   - .github/workflows/env-guard.yml
   - .github/workflows/monitor.yml
@@ -15,10 +14,7 @@ targets:
   - .github/workflows/release.yml
   - .github/scripts/pin-lag.sh
   - .github/scripts/base-major-check.sh
-  - .github/scripts/check-published-modes.sh
   - .github/scripts/tests/pin-lag.test.sh
-  - .github/scripts/tests/base-major-check.test.sh
-  - .github/scripts/tests/check-published-modes.test.sh
 bundle:
   - 0088-secure-publish-dismantle
   - 0089-publish-path-code-fixes

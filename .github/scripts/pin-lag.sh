@@ -7,13 +7,13 @@
 # 行わない。ネットワークに依存する処理を判定から追い出すことで、判定そのもの
 # を docker もネットワークも無い場所でテストできる形にしている。
 #
-# サブコマンド:
-#   lag           <pinned> <latest>              -> 遅れの大きさと種別
-#   advisory      <yes|no> <query_rc> <json>      -> advisory 照会の結果
-#   node-schedule <schedule_json> <version> [today] -> maintenance/EOL までの日数
-#   node-advisory <index_json> <baked_version>    -> security release の照会結果
-#   node-latest   <index_json> <major>            -> 系統の最新版
-#   severity      <lag> <advisory>                -> alert / info（2値のみ）
+# サブコマンドの出力:
+#   lag           遅れの大きさと種別
+#   advisory      advisory 照会の結果
+#   node-schedule maintenance/EOL までの日数
+#   node-advisory security release の照会結果
+#   node-latest   系統の最新版
+#   severity      alert / info（2値のみ）
 set -eu
 
 usage() {
@@ -29,7 +29,6 @@ EOF
 	exit 64
 }
 
-# v0.19.1 と 0.19.1 を同一視するための前置き剥がし。
 strip_v() {
 	printf '%s' "${1#v}"
 }
@@ -233,9 +232,6 @@ cmd_node_schedule() {
 	return 0
 }
 
-# 深刻度は alert / info の2値のみ。lag（第1引数）は受け取るが判定には使わない
-# — 遅れの大きさや種別だけでは深刻度を上げないという非対称を、severity が
-# advisory 以外を一切見ない実装で担保している。
 cmd_severity() {
 	local advisory="${2-}"
 

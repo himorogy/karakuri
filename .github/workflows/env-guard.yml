@@ -1,27 +1,19 @@
 name: env-guard
 
 # 平文 env のコミットを CI 側で検知する reusable workflow。呼び出し側
-# リポジトリの .github/workflows/env-guard.yml に 5 行のスタブ
+# リポジトリの .github/workflows/env-guard.yml にスタブ
 # (images/runtime-base/templates/project/env-guard.yml) を置いて使う。
 #
 # ----------------------------------------------------------------------------
 # 判定は 1 本。ここが変えるのはスコープだけ
 #
-# 検査ロジックそのものはこの workflow には無い。karakuri の
-# packages/env-guard/bin/env-guard-scan 1 本に寄せてあり、コミット時の
-# pre-commit hook (イメージが /usr/local/bin へ COPY したもの) が呼ぶのと
-# 同じファイルである。この workflow の仕事は「tracked なファイルの一覧を
-# 作ってスキャナへ流す」ことだけ。
-#
-#   hook … git diff --cached --name-only（staged なもの）
-#   ここ … git ls-files（tracked なもの）
-#
-# 同じ一覧を与えれば判定も出力も完全に一致する。パターンや許可リストを
-# 揃えるだけでは「hook は通るのに CI で落ちる」は消えない — 判定の実装が
-# 2 つある限り必ずずれるため、実装ごと 1 本にしてある。
+# 判定の実装が 2 つあると、パターンや許可リストを揃えても「hook は通るのに
+# CI で落ちる」は必ずずれる。そのため実装ごと packages/env-guard/bin/
+# env-guard-scan の 1 本に寄せ、hook (staged) と CI (tracked) は渡す一覧だけ
+# が違う。
 #
 # 当初案の `dotenvx precommit` を CI で走らせる形は実測により破棄した
-# (dotenvx 2.19.2)。precommit が見るのは `git diff HEAD` の差分だけで、
+# (dotenvx 2.38.2 で再確認)。precommit が見るのは `git diff HEAD` の差分だけで、
 # CI のクリーンな checkout には差分が無い。平文のまま tracked になっている
 # .env を 2 件見つけておきながら「encrypted/gitignored (2)」と表示して
 # rc=0 を返す。単なる no-op ではなく「検査した風の緑」であり、検知装置と
@@ -48,12 +40,9 @@ name: env-guard
 #   npm     … それ以外 (他リポジトリからの呼び出し)。下の ENV_GUARD_VERSION
 #             を npm pack で取得し、ENV_GUARD_SCAN_SHA256 と照合してから使う
 #
-# 以前はここで `github.job_workflow_ref` を parse して「自分がどの版の
-# karakuri から来たか」を割り出し、karakuri を第二 checkout していた。
-# **その値は実測で空だった** (ローカルパス呼び出しでも、同一リポジトリを
-# 指す完全参照呼び出しでも) ため、他 org からの呼び出しが成立するかが未決の
-# まま止まっていた。npm 経由なら版を workflow ファイル自身に直書きできる —
-# workflow は自分の中身を知っているので、自分の ref を知る必要がない。
+# 以前は `github.job_workflow_ref` から自分の版を割り出していたが、その値は
+# 実測で空だった (ローカルパス呼び出しでも、同一リポジトリを指す完全参照
+# 呼び出しでも)。npm 経由なら版を workflow ファイルに直書きできる。
 #
 # **なぜ版の固定だけでは足りないか。** `npm pack` は取得物のハッシュを検証
 # しない。レジストリが侵害されれば、他 org の CI で攻撃者の置いたスキャナが
@@ -101,28 +90,14 @@ jobs:
   env-guard:
     runs-on: ubuntu-latest
 
-    # checkout に必要な read だけ。このジョブは何も書かない。
     permissions:
       contents: read
 
     steps:
-      # action pin は既存の workflow (runtime-base-verify.yml 等) と同じ
-      # commit SHA を使い回す。新しい action は増やさない。
       # reusable workflow の中の checkout は「呼び出し側」のリポジトリを
       # checkout する。これが検査対象になる。
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      # スキャナをどちらの経路で取るかを決めるだけのステップ。判定条件は
-      # 「呼び出し側の作業ツリーにスキャナが在るか」1 つである。
-      #
-      # 在るのは、呼び出し側が karakuri のツリーを持っているとき —
-      # つまりローカルパス呼び出し (karakuri の自己検査) のときだけである。
-      # 他 org のプロジェクトに packages/env-guard/bin/env-guard-scan は
-      # 無いので、誤って in-tree 側へ倒れることはない。
-      #
-      # self-call では in-tree の方が正しい: タグが指すスキャナではなく、
-      # いま検査されている PR のスキャナが走る。版の食い違いが起きえないうえ、
-      # スキャナを変更する PR がその変更を通ることになる。
       - name: Decide where the scanner comes from
         id: src
         shell: bash
@@ -136,13 +111,6 @@ jobs:
             echo "scanner source: npm, @himorogy/env-guard@${ENV_GUARD_VERSION}"
           fi
 
-      # 他リポジトリからの呼び出し。npm から取り、**照合してから**使う。
-      #
-      # 順序が要点である。取得 → 展開 → SHA256 照合 → (一致した場合だけ)
-      # chmod +x。照合前に一度でも実行したら照合の意味が無いので、
-      # `npx -y ... env-guard-scan` のような「取得してすぐ実行」する形には
-      # しない。
-      #
       # npm pack は $RUNNER_TEMP の下で走らせる。呼び出し側リポジトリの作業
       # ディレクトリで走らせると、相手の package.json や .npmrc を読ませる
       # ことになる (検査される側の設定が、検査する道具の取得に影響しうる)。
@@ -202,7 +170,6 @@ jobs:
             exit 1
           fi
 
-          # ここまで来て初めて実行可能にする。
           cp "$candidate" "$RUNNER_TEMP/env-guard-scan"
           chmod +x "$RUNNER_TEMP/env-guard-scan"
           cd "$RUNNER_TEMP" && rm -rf "$work"
