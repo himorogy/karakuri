@@ -11,7 +11,7 @@
 # ない。dev container では VS Code の Dev Containers 拡張が (a) global の
 # gitconfig へ helper を書き込み、(b) 統合ターミナルの environ へ GIT_ASKPASS を
 # 注入して上書きしてくる。askpass 側だけを固定しても (b) に負けるので、認証先の
-# 固定は helper 側で行う (docs/prod-secret-isolation-design.md)。
+# 固定は helper 側で行う (README「git の認証（github.com）」)。
 #
 # したがってここでの主眼は「敵対的な askpass と VS Code 相当の helper が両方
 # 生きている状態で、自前 helper だけが呼ばれること」である。

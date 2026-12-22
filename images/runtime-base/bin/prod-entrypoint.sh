@@ -7,8 +7,7 @@
 # 実行が打ったローカル ref や書き残した .git/config を持ち越さない) を復元し、
 # "$@" を exec する。環境変数を一切経由しないため、ホストシェルの environ にも
 # compose プロセスの environ にも docker inspect の Config.Env にも
-# secret は現れない
-# (docs/prod-secret-isolation-design.md §4.1 / §4.6)。
+# secret は現れない。
 set -eu
 : "${GIT_REPO:?}" "${GIT_REF:?}"
 
@@ -22,8 +21,7 @@ umask 077
 # 取込 (方言パース + /run/secrets への umask 077 書き込み + 取込件数と
 # 各値非空の検証) は secrets-ingest.sh に切り出してある。dev container への
 # ホストからの注入 (`docker exec -i` 経由) と同じ実装を共有するためで、
-# パーサが 2 実装になると挙動の食い違いがそのまま搬送路の穴になる
-# (docs/prod-secret-isolation-design.md §4.1 / §4.9)。
+# パーサが 2 実装になると挙動の食い違いがそのまま搬送路の穴になる。
 # stdin は子プロセスとして走る取込スクリプトが EOF まで消費する。失敗時は
 # set -eu によりこの entrypoint ごとここで落ちる。
 /usr/local/bin/secrets-ingest.sh
@@ -31,7 +29,7 @@ export GIT_ASKPASS=/usr/local/bin/git-askpass
 
 # --- self-check: /src が exec であること ----------------------------------------
 # docker の tmpfs は既定で noexec が付き、uid=/gid=/mode= を渡してもそれは
-# 消えない (docs/prod-secret-isolation-design.md §4.2)。これを忘れて
+# 消えない。これを忘れて
 # `/src:uid=1000,gid=1000,mode=0755` のように `exec` を明示し忘れると、
 # /src 自体のマウントは成立したまま起動してしまう。失敗が表面化するのは
 # ずっと後、pnpm install が node_modules/.bin 配下の実行ファイル
@@ -50,9 +48,7 @@ export GIT_ASKPASS=/usr/local/bin/git-askpass
 # 入れておらず (util-linux は node ベースイメージに元から入っているが、
 # 明示的な依存として管理していない)、/proc/mounts は procfs がマウント
 # されていれば常に読めるカーネル由来の情報源なので、外部コマンドに頼らず
-# 検査できるこちらを選んだ (この判断は docker が使える環境での実測なしに
-# 書いている。docker を要する検証項目
-# (docs/prod-secret-isolation-design.md §10) に追加すべき)。
+# 検査できるこちらを選んだ。
 #
 # /proc/mounts が読めない環境 (procfs 非マウント等) では検査自体が新しい
 # 失敗原因になっては本末転倒なので、スキップして続行する。
@@ -184,7 +180,7 @@ fi
 # tmpfs 指定という外部の前提に依存しているためで、その前提が崩れても
 # 「明示された ref の内容が実行される」が成立するようにしておく (多重防御)。
 # 前回実行が途中で失敗して /src に残骸が残っているケースも、この経路が
-# 拾う (docs/prod-secret-isolation-design.md §4.6)。
+# 拾う。
 git -C /src fetch --tags --prune origin
 
 # --- GIT_REF: 完全な commit sha を既定で強制する --------------------------------
@@ -201,8 +197,7 @@ git -C /src fetch --tags --prune origin
 # この検査は entrypoint 側に置く。ラッパーを迂回して直接
 # `docker compose run` された場合や、ラッパー自体の改変・迂回があっても
 # 効くようにするため (ラッパー側の同種チェックは「権威」ではなく早期
-# フィードバックに過ぎない。
-# docs/prod-secret-isolation-design.md §4.6)。
+# フィードバックに過ぎない)。
 case "$GIT_REF" in
   *[!0-9a-fA-F]*|"") mutable=1 ;;
   *) [ "${#GIT_REF}" -eq 40 ] && mutable=0 || mutable=1 ;;
@@ -268,7 +263,7 @@ fi
 # 対話シェルを二段構え (`compose run -dT` で起動しておき `docker exec -it`
 # で入る) にした場合は entrypoint の出力が detached 側へ行くため、
 # `docker exec` で入ったシェルからは /run/prod-ref を読む (karakuri-context が
-# 表示する。docs/prod-secret-isolation-design.md §4.3 / §4.6)。
+# 表示する)。
 echo "prod-entrypoint: GIT_REF=$GIT_REF resolved to $commit" >&2
 
 # /run/prod-ref は umask 077 (このファイル冒頭) の影響を受けて既定では
@@ -296,10 +291,8 @@ git -C /src clean -xdff
 #
 # 環境変数 npm_config_store_dir は効かない (実測)。$HOME/.npmrc や
 # $HOME/.config/pnpm/rc に手で書いても効かない。`pnpm config set` だけが
-# 効くことを実測で確認した。ただしこの設定が実際どのファイルへの
-# 書き込みに依存して効いているのかは特定できていない
-# (docs/prod-secret-isolation-design.md §11 の未決事項)。この行が壊れた
-# ときにどこを見ればよいかは今のところ不明。
+# 効くことを実測で確認した。実際に読まれるファイルは、下の store-dir の
+# 設定のコメントに書いてある。
 #
 # store (/src/.pnpm-store) は /src の中にあるため、上の `clean -xdff` の
 # 対象になる。entrypoint は checkout -> clean -> exec "$@" の順であり、
@@ -333,8 +326,7 @@ fi
 # packageManager 付きの package.json を cwd に置くと再現する)。pnpm を起動
 # しなければ self-switch も起きない。
 #
-# 同じ値を 2 形式へ書く。読む側が版で割れているためで、どちらも実測起点
-# (docs/prod-secret-isolation-design.md §4.5):
+# 同じ値を 2 形式へ書く。読む側が版で割れているためで、どちらも実測起点:
 #
 #   - config.yaml (YAML, storeDir:) … v11 系が読む。`pnpm config set` の
 #     書き込み結果の再現。v11 系は rc を読まない (実測)
@@ -354,8 +346,7 @@ printf 'store-dir=/src/.pnpm-store\n' > "$HOME/.config/pnpm/rc"
 
 # clone 用トークンは checkout 後に破棄する。以降 exec で走るのは
 # checkout 済みの信頼しないコードであり、そこから /run/secrets/GH_TOKEN
-# を読ませない。取得用と実行用の資格情報を同一セッションに同居させない
-# (docs/prod-secret-isolation-design.md §4.6)。
+# を読ませない。取得用と実行用の資格情報を同一セッションに同居させない。
 rm -f /run/secrets/GH_TOKEN
 unset GIT_ASKPASS
 

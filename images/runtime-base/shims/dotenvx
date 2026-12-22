@@ -7,7 +7,7 @@
 # ファイルごとに変わり、prod container には _PROD だけが、dev container
 # には dev 向けの鍵だけが /run/secrets に置かれる想定。複数の鍵が同時に
 # 注入されても、dotenvx は -f のファイル名規約で対応する鍵を選ぶため、
-# ここでは全て export すればよい (docs/prod-secret-isolation-design.md §4.3)。
+# ここでは全て export すればよい。
 #
 # dotenvx には raw な鍵ファイルを直接読む仕組みがないため (-fk は dotenv
 # 形式のファイルを要求する)、shim による env 注入が正当な経路になる。
@@ -17,8 +17,7 @@ set -eu
 # 切り替える。_dotenvx は npm scripts からの明示呼び用 — pnpm/npm が
 # node_modules/.bin を PATH 先頭へ差し込んでも shim を確実に通すための名前で、
 # 注入後の実体解決を PATH に任せることで scripts 内ではプロジェクトが pin
-# したローカル版が鍵付きで動く。詳細は shims/wrangler の同セクションを参照
-# (docs/prod-secret-isolation-design.md §4.3 / D31)。
+# したローカル版が鍵付きで動く。詳細は shims/wrangler の同セクションを参照。
 case "${0##*/}" in
 _*) real=dotenvx ;;
 *) real=/opt/tools/bin/dotenvx ;;
@@ -32,7 +31,7 @@ for f in /run/secrets/DOTENV_PRIVATE_KEY*; do
   # だが読めない (例: mode 000)」が空値の注入として素通りしてしまう —
   # この設計が排除したい「秘密の欠落が沈黙した成功になる」形そのもの。
   # v=$(cat "$f") || exit 1 と独立した文で読み、非空を再検査してから
-  # export する (docs/prod-secret-isolation-design.md §4.3)。
+  # export する。
   v=$(cat "$f") || exit 1
   [ -n "$v" ] || { echo "empty secret: $f" >&2; exit 1; }
   export "${f##*/}=$v"
@@ -66,8 +65,7 @@ done
 # dotenvx のファイル名規約は .env.prod → DOTENV_PRIVATE_KEY_PROD、
 # .env.production → DOTENV_PRIVATE_KEY_PRODUCTION であり、固定名では後者の
 # 命名を使うプロジェクトで prod 鍵が注入されているのに警告が黙ってしまう。
-# _LOCAL / _DEVELOPMENT は接頭辞 PROD に一致しないため誤発火しない
-# (docs/prod-secret-isolation-design.md §4.3)。
+# _LOCAL / _DEVELOPMENT は接頭辞 PROD に一致しないため誤発火しない。
 # このスクリプトは末尾で "$@" を exec するため、`set -- <glob>` で判定する
 # 形は使えない (positional args が潰れる)。for ループで見る。
 prod_key=0

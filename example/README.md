@@ -1,6 +1,6 @@
 # 推奨 devcontainer / prod 構成例
 
-dev container には LLM エージェントが常駐するため信頼しない。prod container は人間が明示的に起動し、prod の秘匿情報は broker → stdin → コンテナ内 tmpfs の経路だけを流れる（設計の全体像は `docs/archive/prod-secret-isolation-design.md`）。
+dev container には LLM エージェントが常駐するため信頼しない。prod container は人間が明示的に起動し、prod の秘匿情報は broker → stdin → コンテナ内 tmpfs の経路だけを流れる。
 
 正本とコピー先の対応:
 

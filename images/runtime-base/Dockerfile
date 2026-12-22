@@ -7,16 +7,15 @@
 # だけである。エージェントや対話体験にしか効かない「能力」は
 # devcontainer-base 側に積む。prod のレイヤ集合が dev のレイヤ集合の
 # 真部分集合になることで、prod のサプライチェーン面積が構造的に dev を
-# 超えないようにする (設計書 docs/prod-secret-isolation-design.md §4.5
-# の配置規約 「能力は最小に、制約は最大に」)。
+# 超えないようにする。
 # =============================================================================
 FROM node:26-trixie
 
 ARG USERNAME=node
 ARG TZ=Asia/Tokyo
 ARG PNPM_VERSION=12.18.0
-# 復号ランナーをアプリ依存グラフから切り離すのが本層の存在理由であり
-# (§4.5)、prod container 内での動的インストールは禁止しているため、
+# 復号ランナーをアプリ依存グラフから切り離すのが本層の存在理由であり、
+# prod container 内での動的インストールは禁止しているため、
 # ここで固定した版だけが使われる。
 #
 # 2.x 系を採る。2.0.0 の BREAKING は全て lib/main のライブラリ API
@@ -24,16 +23,16 @@ ARG PNPM_VERSION=12.18.0
 # rotate コマンドの削除) で、本設計が使う CLI の run / get / set /
 # encrypt / decrypt / precommit はいずれも存続している。
 #
-# 未実測の前提がひとつある: 2.0.0 は keyring 対応の導入にあわせて
+# 2.0.0 は keyring 対応の導入にあわせて
 # run / config / get を @dotenvx/primitives 由来の共有 resolver 経由に
 # 付け替えている。本設計は shim で DOTENV_PRIVATE_KEY* を環境変数と
-# して注入する経路に依存しており (§4.3)、この経路が 2.x でも従来通り
-# 効くことは docker が使える環境で実測して確認すること (§10)。
+# して注入する経路に依存しており、この経路が 2.x でも従来通り
+# 効くことは verify-docker.sh の M3 が測る。
 #
 # なお既存の 4 repo は dotenvx 1.x 系 (^1.63.0) で運用している。本イメージの
-# dotenvx をアプリの依存グラフとは別系統に置くのが §4.5 の主旨なので、
-# ここでは揃えていない。1.x で暗号化した .env.* を 2.x が復号できることも
-# §10 の実測項目に含める。
+# dotenvx をアプリの依存グラフとは別系統に置くのが主旨なので、
+# ここでは揃えていない。1.x で暗号化した .env.* を 2.x が復号できることは
+# verify-docker.sh の M4 が測る。
 ARG DOTENVX_VERSION=2.38.2
 ARG WRANGLER_VERSION=4.159.0
 
@@ -97,7 +96,7 @@ ENV PATH="${PNPM_HOME}/bin:${NPM_CONFIG_PREFIX}/bin:${PATH}"
 # 所有にすると、下の git hook (/usr/local/share/git-hooks) の親ディレクトリ
 # まで node 所有になる。hook ファイル自体が root:root 0755 でも、親が node
 # 所有なら dev container 内のエージェントがディレクトリごと mv で差し替え
-# られてしまい、「制約は改変されにくい場所に置く」という配置意図 (§4.5) と
+# られてしまい、「制約は改変されにくい場所に置く」という配置意図と
 # 食い違う。
 RUN mkdir -p "${PNPM_HOME}/bin" "${NPM_CONFIG_PREFIX}" \
     && chown -R ${USERNAME}:${USERNAME} "${PNPM_HOME}" "${NPM_CONFIG_PREFIX}"
@@ -123,7 +122,7 @@ USER root
 # secret を注入する薄いラッパーに差し替える。意味論は三値 (存在→注入 /
 # 空→エラー / 不在→素通し) で、環境の判別はしない。prod では entrypoint が
 # prod secret を書き、dev では dev 向けトークンが別機構で与えられる、
-# どちらでも同じ shim が使われる (設計書 §4.3 / D15)。
+# どちらでも同じ shim が使われる。
 #
 # 実体は /opt/tools/bin へ退避し、PATH には載せない。${NPM_CONFIG_PREFIX}/bin
 # は PATH 上で /usr/local/bin より先に来るため、/usr/local/bin に shim を
@@ -149,7 +148,7 @@ RUN chown root:root /usr/local/bin/wrangler /usr/local/bin/gh /usr/local/bin/dot
     # プロジェクトローカルのバイナリに負けて迂回される。scripts には
     # _dotenvx / _wrangler / _gh と書くことで shim を確実に通す。実体は
     # 同一ファイルで、shim 側が呼び名 ($0) を見て解決先を切り替える
-    # (shims/wrangler のコメント / docs §4.3 / D31)。
+    # (shims/wrangler のコメント)。
     && ln -s wrangler /usr/local/bin/_wrangler \
     && ln -s gh /usr/local/bin/_gh \
     && ln -s dotenvx /usr/local/bin/_dotenvx
@@ -210,7 +209,7 @@ RUN printf '%s ALL=(root) NOPASSWD: /usr/local/bin/init-project-firewall.sh ""\n
 # dev ではホスト側の注入スクリプトが `docker exec -i` 経由で同じファイルを
 # 呼ぶ (方言パーサを 1 実装に保つ)。
 # GH_TOKEN は checkout 直後に破棄するため、git-askpass は clone/fetch の間
-# だけ使われる (設計書 §4.6)。
+# だけ使われる。詳しくは README「clone 用トークンの破棄」。
 COPY bin/prod-entrypoint.sh bin/secrets-ingest.sh bin/git-askpass bin/git-auth-check bin/git-credential-gh-token /usr/local/bin/
 RUN chown root:root /usr/local/bin/prod-entrypoint.sh /usr/local/bin/secrets-ingest.sh /usr/local/bin/git-askpass /usr/local/bin/git-auth-check /usr/local/bin/git-credential-gh-token \
     && chmod 0755 /usr/local/bin/prod-entrypoint.sh /usr/local/bin/secrets-ingest.sh /usr/local/bin/git-askpass /usr/local/bin/git-auth-check /usr/local/bin/git-credential-gh-token
@@ -221,8 +220,7 @@ RUN chown root:root /usr/local/bin/prod-entrypoint.sh /usr/local/bin/secrets-ing
 # GIT_ASKPASS を注入する。どちらもホスト側の認証セッションへ繋がるため、放って
 # おくと github.com への https 認証が /run/secrets/GH_TOKEN ではなくホスト側の
 # 資格情報で通る。**認証は成功するので、失敗としては現れない。**
-# 観測は 2026-08-16 / git 2.39.5 (Debian)。経路の切り分けと否定対照は
-# images/runtime-base/verification-record.md の 0.14 にある。
+# 観測は 2026-08-16 / git 2.39.5 (Debian)。
 #
 # 打ち消しを環境変数でやる理由。git は credential helper を設定順 (system ->
 # global -> local -> 環境変数) に呼び、最初に資格情報を返した helper で解決を
@@ -263,7 +261,7 @@ ENV GIT_CONFIG_COUNT=2 \
     GIT_CONFIG_KEY_1=credential.https://github.com.helper \
     GIT_CONFIG_VALUE_1=/usr/local/bin/git-credential-gh-token
 
-# --- karakuri-context: 注入済み鍵名の表示 (rev.6 / §4.3) ----------------------------
+# --- karakuri-context: 注入済み鍵名の表示 ----------------------------
 # 対話シェルの起動時に、/run/secrets の「ファイル名」(= 環境変数名) と
 # /run/prod-ref を表示する。値は出さない。dev では「持っているべき鍵の
 # 一覧」がプロジェクト固有で runtime-base には持てないため、注入済みの
@@ -278,7 +276,8 @@ RUN chown root:root /usr/local/bin/karakuri-context \
     && printf '%s\n' '. /usr/local/bin/karakuri-context' >> /etc/bash.bashrc
 
 # entrypoint が clone/fetch する先。/src は named volume ではなく tmpfs で
-# ある (§4.6 / D18。named volume を再利用すると、前回実行のコードが打った
+# ある (README「なぜ `/src` を使い捨てるのか」。
+# named volume を再利用すると、前回実行のコードが打った
 # ローカル ref が次回の指定 ref として解決される穴と、持ち越された
 # .git/config が entrypoint 自身の git 操作で発火する穴が実測で再現した)。
 #
@@ -294,15 +293,15 @@ RUN mkdir -p /src && chown ${USERNAME}:${USERNAME} /src
 # `dotenvx precommit --install` は .git/hooks に書くため clone ごとに再実行が
 # 要る。core.hooksPath をイメージへ焼き込み、全リポジトリ・全 clone・
 # worktree に自動で効かせる。同時に .husky / .githooks の pre-commit へ
-# チェーンし、他の hook 管理ツールを黙って上書きしない (設計書 §4.7 / D11 /
-# D12。git hook は「制約」なので runtime-base に置く)。
+# チェーンし、他の hook 管理ツールを黙って上書きしない (git hook は「制約」なので
+# runtime-base に置く。README「git hook」と「配置規約 — 能力は最小に、制約は最大に」)。
 #
 # 検査の実体は共有スキャナ env-guard-scan に置く。CI 側 (karakuri の
 # reusable workflow .github/workflows/env-guard.yml) が第二 checkout で
 # 取り出して実行するのと同じ 1 本のファイルであり、hook はこれに staged な
 # ファイルの一覧を渡すだけ。判定の実装が 2 つあると、パターンを揃えても
-# 「hook は通るのに CI で落ちる」が必ず残るため、実装ごと 1 本にしてある
-# (設計書 §8.2)。hook は /usr/local/bin/env-guard-scan を絶対パスで解決する。
+# 「hook は通るのに CI で落ちる」が必ず残るため、実装ごと 1 本にしてある。
+# hook は /usr/local/bin/env-guard-scan を絶対パスで解決する。
 #
 # スキャナと hook の実体は packages/env-guard にある。ビルドコンテキストは
 # images/runtime-base のままなので、そこは named build context `env-guard`

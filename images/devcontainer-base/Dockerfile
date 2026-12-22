@@ -36,8 +36,7 @@ RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # devcontainer base
 #
 # images/runtime-base を土台とし、そこに「能力」だけを積み増す。収録方針は
-# README「収録判定」。prod container でも使うものは images/runtime-base 側に置く
-# (設計書 docs/prod-secret-isolation-design.md §4.5)。
+# README「収録判定」。prod container でも使うものは images/runtime-base 側に置く。
 # =============================================================================
 FROM ghcr.io/himorogy/runtime-base:${RUNTIME_BASE_VERSION}
 
@@ -97,8 +96,8 @@ RUN usermod -aG proxy ${USERNAME}
 
 # --- crit ---------------------------------------------------------------------
 # Claude Code 連携がコンテナ内の crit CLI とローカル daemon を前提とするため、
-# ホストではなくコンテナ側に置く。prod container はエージェントを含まないため
-# (設計書 §2.1)、crit は devcontainer-base 側だけの「能力」である。
+# ホストではなくコンテナ側に置く。prod container はエージェントを含まないため、
+# crit は devcontainer-base 側だけの「能力」である。
 COPY --from=crit-builder /out/crit /usr/local/bin/crit
 
 # CRIT_HOST は設定しない (crit の既定 127.0.0.1 に委ねる)。crit は認証を持たず、
@@ -174,7 +173,7 @@ RUN mkdir -p /commandhistory \
 # zsh は POSIX 互換モードで karakuri-context を解釈でき (対話判定の
 # `case $- in *i*)` は zsh でも効き、/run/secrets の列挙は glob ではなく
 # `ls -A` で行うため zsh の nomatch 既定でも落ちない)、bash 用に書き分ける
-# 必要はない (設計書 §4.3 rev.6)。
+# 必要はない。
 #
 # git-identity-setup --once は karakuri-context の source より後に置く
 # (理由は「--- git identity ---」節)。
