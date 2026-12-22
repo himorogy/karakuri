@@ -1,5 +1,5 @@
 ---
-status: open
+status: close
 type: feat
 base: main
 merge: human
@@ -22,7 +22,7 @@ verify:
 
 egress-proxy イメージの土台は `debian:bookworm-slim`（Debian 12）で、bookworm は通常のセキュリティサポートを終えて LTS 期間に入っている。runtime-base / devcontainer-base は既に trixie（Debian 13）である。土台を `debian:trixie-slim` へ上げ、次のリリースを `egress-proxy-v2.0.0` とする。
 
-メジャー版を上げるのは、土台の Debian のメジャー版が変わり、同梱の squid もメジャー版が変わる（bookworm は 5.7。trixie の版は未確認で、6.x の見込み）ため。アクセスログの項目（台帳 I-a）など利用側が読む面に触れうるので、浮動タグ `:1` のまま黙って入れ替えず、利用側に `:2` への書き換えを求める。runtime-base の同じ判断（候補 `docs/guarantee-candidates/0056-runtime-base-trixie-v2.md`）に揃える。
+メジャー版を上げるのは、土台の Debian のメジャー版が変わり、同梱の squid もメジャー版が変わる（bookworm は 5.7。trixie の版は未確認で、6.x の見込み）ため。アクセスログの項目（台帳 I-a）など利用側が読む面に触れうるので、浮動タグ `:1` のまま黙って入れ替えず、利用側に `:2` への書き換えを求める。runtime-base / devcontainer-base の同じ判断（各 README の「浮動タグ `:N` の中では、土台の Node と Debian のメジャー版を変えない」）に揃える。
 
 変えるもの:
 
@@ -34,14 +34,15 @@ egress-proxy イメージの土台は `debian:bookworm-slim`（Debian 12）で�
 - `images/egress-proxy/README.md` と `images/shared/egress-guard/README.md` の `egress-proxy:1` を `egress-proxy:2` にし、タグ体系の表の例を 2 系にする
 - `images/devcontainer-base/examples/docker-compose.yaml` の `FROM ghcr.io/himorogy/egress-proxy:1` を `:2` にする
 - `images/egress-proxy/CHANGELOG.md` に見出し `egress-proxy-v2.0.0` を足し、土台と squid の版が変わったこと、利用側は `:1` から `:2` へ書き換えること、`COPY --from` で取り込んでいる利用者は sidecar とコンテナの両方を同じ digest で建て直すことを書く
-- 候補層 `docs/guarantee-candidates/0091-egress-proxy-trixie-v2.md` を新設し、「egress-proxy の浮動タグ `:N` の中では土台の Debian のメジャー版を変えない。変えるときはイメージのメジャー版を上げる」を `テスト未作成` で置く（0056 と同じ形）
+- `images/egress-proxy/README.md` に、runtime-base / devcontainer-base の README と同じ扱いで「浮動タグ `:N` の中では土台の Debian のメジャー版を変えない。変えるときはイメージのメジャー版を上げる」を書く。egress-proxy ではこれを機械で検査していないことも書く（PR レビューで受領）
+- 候補層 `docs/guarantee-candidates/0056-runtime-base-trixie-v2.md` を削除する。同じ約束は runtime-base の README にあり、0071 の検査が担っている（PR レビューで受領）
 
 順序の注意: README の `:2` はマージの時点ではまだ存在しない。タグ `egress-proxy-v2.0.0` の push はマージ後に人間が行う。このチケットでタグは打たない。
 
 やらないこと:
 
 - `.devcontainer/docker-compose.yaml` の `egress-proxy:1.1.0@sha256:...` の pin の更新。digest がリリース後にしか決まらないため、リリース後に別途行う
-- `.github/scripts/base-major-check.sh` を egress-proxy に広げること（約束は候補層に置くだけで、機械の検査は足さない）
+- `.github/scripts/base-major-check.sh` を egress-proxy に広げること（約束は README に書くだけで、機械の検査は足さない）
 - squid 6 の新しい機能や既定値に合わせて、設定やログ形式を作り替えること。直すのは parse が通らない・意味が変わるものだけ
 - egress-proxy の SBOM の生成と送信（後続で起票する）
 - monitor.yml で egress-proxy の土台や squid を見ること
@@ -57,7 +58,7 @@ egress-proxy イメージの土台は `debian:bookworm-slim`（Debian 12）で�
 
 ### 新たに宣言する保証
 
-- なし（浮動タグと土台の Debian のメジャー版の約束は、runtime-base の 0056 と揃えて候補層 `docs/guarantee-candidates/0091-egress-proxy-trixie-v2.md` に置き、台帳への昇格は求めない）
+- なし（浮動タグと土台の Debian のメジャー版の約束は、runtime-base / devcontainer-base と揃えて `images/egress-proxy/README.md` に書き、台帳への昇格は求めない）
 
 ### 維持する保証
 
