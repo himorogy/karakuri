@@ -37,18 +37,9 @@ jobs:
         run: |
           set -eu
 
-          # 単一パッケージ時代に v<ver> 形式で打たれたタグ。
-          # 新形式 <pkg>@<ver> へ移行済みなので、これ以上は増えない。
-          # v<ver> を無条件に受け入れると、パッケージが増えた今は
-          # 別パッケージの同じ版数に当たってしまう（egress-guard 0.2.0 が
-          # enclave-env の v0.2.0 で「タグあり」と判定される）ため、
-          # 対象を明示的に列挙する。
-          LEGACY_TAGGED="@himorogy/enclave-env@0.2.0 @himorogy/enclave-env@0.2.1"
-
           # trusted publisher を登録する前に手で公開した初版。タグも
           # provenance も後から付けられない。未公開のパッケージには信頼された公開元を
           # 登録できないので、初版は手で公開するしかない。
-          # LEGACY_TAGGED と違い、当たった版はタグ照合の対象から外す。
           MANUAL_FIRST="@himorogy/env-guard@0.1.0"
 
           STATUS="ok"
@@ -276,14 +267,6 @@ jobs:
 
               case " ${MANUAL_FIRST} " in
                 *" ${PACKAGE}@${v} "*) continue ;;
-              esac
-
-              case " ${LEGACY_TAGGED} " in
-                *" ${PACKAGE}@${v} "*)
-                  if git rev-parse -q --verify "refs/tags/v${v}" >/dev/null; then
-                    continue
-                  fi
-                  ;;
               esac
 
               UNTAGGED="${UNTAGGED}${v} "
