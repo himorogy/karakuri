@@ -1,7 +1,8 @@
 name: Registry Monitor
 
 # レジストリ上の版とリポジトリの状態を毎日照合し、経路を通らずに
-# 公開された版を検出する。判定の意味は docs/secure-publish.md §6 を参照。
+# 公開された版を検出する。タグとの照合は補助で、版の内容は保証しない。
+# 出所の主たる証明は provenance で、利用者が npm audit signatures で検証できる。
 #
 # あわせて runtime-base / devcontainer-base が pin している全ての版が、上流の
 # 最新から遅れていないかも見る。base の再ビルドは手動のため、上げ忘れを
@@ -45,7 +46,8 @@ jobs:
           LEGACY_TAGGED="@himorogy/enclave-env@0.2.0 @himorogy/enclave-env@0.2.1"
 
           # trusted publisher を登録する前に手で公開した初版。タグも
-          # provenance も後から付けられない。出典は docs/secure-publish.md §7.4。
+          # provenance も後から付けられない。未公開のパッケージには信頼された公開元を
+          # 登録できないので、初版は手で公開するしかない。
           # LEGACY_TAGGED と違い、当たった版はタグ照合の対象から外す。
           MANUAL_FIRST="@himorogy/env-guard@0.1.0"
 

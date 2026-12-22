@@ -105,8 +105,46 @@ build ジョブが `pnpm pack` で作った tarball に対して呼ぶ。publish
 publish ジョブ自身に置かない理由は、`pnpm pack`（同時点、pnpm 11.25.0）が
 `prepack` 等のライフサイクルスクリプトを無効化するオプションを持たないため
 （`pnpm publish --ignore-scripts` とは異なる）。publish ジョブは `id-token: write`
-を持ち、第三者のコードを一切実行しない方針を取っている（`docs/secure-publish.md`
-§4.3）。
+を持ち、第三者のコードを一切実行しない方針を取っている（[公開経路](#公開経路)）。
+
+## 公開経路
+
+npm へ公開する `.github/workflows/release.yml` と、イメージを GHCR へ push する 3 本のワークフローが、安全性の前提にしている規則と設定。
+
+**`id-token: write` を持つジョブでは、第三者のコード（依存の install、lifecycle script、第三者の action）を動かさない。**
+そのジョブのプロセスは OIDC トークンの要求に使う環境変数を読めるので、動いたコードが自力でレジストリ宛の資格情報を取得し、正規の経路として公開できるからである。
+`release.yml` は、依存を入れるビルドのジョブと `id-token` を持つ公開のジョブを分け、成果物だけを受け渡している。
+
+### 例外: イメージを push するワークフロー
+
+`devcontainer-base.yml`・`egress-proxy.yml`・`runtime-base.yml` は、`packages: write` を持つジョブで `docker/*` の action を動かしている。
+原則から外れると承知のうえで受け入れているのは、次の 2 点による。
+
+- 公開するイメージは egress-guard を含む境界の一部で、汚染されれば利用側の防御が無効になる。守る価値は npm パッケージと同等である
+- マルチアーキビルドを第三者の action なしで組むには、QEMU の登録・ビルダーの用意・タグ生成・push を自前で書く必要がある。その自前のコードの誤りのほうが現実的なリスクが大きいと判断した
+
+外す道筋は、ネイティブ arm64 ランナーとの matrix ビルドへの切り替えである。
+QEMU が要らなくなり、残る工程は `docker buildx` の直接呼び出しで書けるので、第三者の action をゼロにできる。
+
+`uses:` は、権限を持つワークフローでは 40 桁の commit SHA で固定する。
+上流のタグ移動による差し替えは防げるが、固定した SHA の内容そのものが悪意を持つ場合は防げない。
+`ci.yml` は書き込み権限を持たないので固定していない。権限を足すときに固定する。
+
+### 前提のリポジトリ設定
+
+公開経路の安全性が依存しているが、リポジトリの中からは確かめられない設定。
+現状は GitHub と npm の設定画面でしか確かめられない。
+
+- organization の二要素認証の必須化と、セキュアな方式（パスキー・セキュリティキー等）のみの許可: 外すと、アカウントの奪取だけで承認とブランチ保護を越えられる
+- `release.yml` の environment `npm-publish` の承認（承認者が複数、`prevent_self_review`）: 外すと、タグを打てる人間の単独判断で公開に到達する
+- environment を `@himorogy/*@*` のタグからだけ使えるようにする限定: 外すと、タグ以外の ref から起動したジョブが公開用の environment を使える
+- 公開済みの版を指すタグの削除と強制更新を禁止する ruleset: 外すと、タグを付け替えて `monitor.yml` のタグ照合を欺ける
+- `main` のブランチ保護（PR の必須化、コードオーナーのレビュー、status check、force push と削除の禁止）: 外すと、単独の権限でソースや `.github/workflows/` を書き換えて公開に載せられ、`.github/CODEOWNERS` もこの保護に依存する
+- 実行できる action の許可リスト（`himorogy` の所有、`actions/*`、`pnpm/action-setup`、`docker/*` の 5 つ）: 外すと、許可していない第三者の action がワークフローに混入できる
+- `default_workflow_permissions` を `read` にする設定: 外すと、権限を宣言しないジョブが書き込み権限を持つ
+- `main` へのマージを merge commit だけにする設定（squash と rebase を無効にする）と、`Require linear history` を有効にしないこと: squash と rebase は新しい SHA を作るので、レビューを通ったコミットが `main` から消え、attestation の commit SHA と照合できなくなる（PR 単位の履歴は `git log --first-parent main` で読む）
+- npm 側の信頼された公開元の登録（`release.yml` と environment `npm-publish`、許可する操作は `npm publish` のみ）: 外すと、OIDC による公開が成立しない
+- npm 側の publishing access を二要素認証の必須かつ bypass トークン不許可にする設定: 外すと、トークンによる公開が 2 本目の経路になる
 
 ## 発見しにくい事実
 

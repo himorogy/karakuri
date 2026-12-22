@@ -1,10 +1,14 @@
 name: Release
 
-# 公開の起点はタグの push。
-# 設計の根拠は docs/secure-publish.md を参照。
+# 公開の起点はタグの push。マージは最も頻繁な日常の操作で、公開は取り消せない
+# ので、マージの副作用として公開が起きないようにする。
+# タグが公開の原因なので、タグを持たない版がレジストリにあれば経路外の公開で、
+# monitor.yml がそれを検出する。
 #
 # タグの形式: <パッケージ名>@<バージョン>
 #   例) @himorogy/env-guard@0.1.0
+# タグは annotated（git tag -a）で打つ。誰がいつリリースを決めたかが git の
+# オブジェクトに残る。このワークフローは annotated かを検査していない。
 #
 # 注意: このワークフローのファイル名は npm 側の信頼された公開元として
 # 登録されている。リネームすると公開が失敗する。
@@ -167,7 +171,7 @@ jobs:
       # pnpm pack にはライフサイクルスクリプトを無効化するオプションが無い
       # （docs/conventions.md「配布物の実行可能性」）。id-token を持つ publish
       # ジョブではなく、第三者のコードが動いてよい前提のこのジョブに検査を置く
-      # のはそのため（docs/secure-publish.md §4.3）。落ちていたら公開しない
+      # のはそのため（docs/conventions.md「公開経路」）。落ちていたら公開しない
       # ——publish ジョブは needs: build なので、環境承認の前に止まる。
       - name: 公開される tarball の mode を検査する
         working-directory: ${{ needs.prepare.outputs.dir }}
