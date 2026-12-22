@@ -1,0 +1,94 @@
+name: SBOM probe (temporary)
+
+# 使い捨て。公開中のイメージから CycloneDX の SBOM を作り、purl の一覧と
+# OSV への照会結果を artifact に残す。確認が済んだらブランチごと消す。
+on:
+  push:
+    branches: [tmp/sbom-probe]
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - name: devcontainer-base
+            ref: ghcr.io/himorogy/devcontainer-base:4
+          - name: egress-proxy
+            ref: ghcr.io/himorogy/egress-proxy:1
+    env:
+      SYFT_VERSION: "1.58.0"
+      SYFT_REGISTRY_AUTH_AUTHORITY: ghcr.io
+      SYFT_REGISTRY_AUTH_USERNAME: ${{ github.actor }}
+      SYFT_REGISTRY_AUTH_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: syft を入れる（checksums で照合）
+        run: |
+          set -eu
+          base="https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}"
+          tar="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "$base/$tar"
+          curl -fsSLO "$base/syft_${SYFT_VERSION}_checksums.txt"
+          grep " ${tar}\$" "syft_${SYFT_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "$tar" syft
+          ./syft version
+
+      - name: SBOM を作る
+        run: |
+          set -eu
+          mkdir -p out
+          ./syft "registry:${{ matrix.image.ref }}" --platform linux/amd64 \
+            -o "cyclonedx-json=out/bom.cdx.json" -o "syft-table=out/table.txt"
+          jq -r '.metadata.component | "\(.name) \(.version)"' out/bom.cdx.json
+          jq -r '[.components[] | .purl // empty] | unique | .[]' out/bom.cdx.json > out/purls.txt
+          jq -r '.components[] | select((.purl // "") == "") | "\(.type) \(.name) \(.version // "")"' out/bom.cdx.json | sort -u > out/no-purl.txt
+          {
+            echo "## ${{ matrix.image.name }} (${{ matrix.image.ref }}, linux/amd64)"
+            echo "- components: $(jq '.components | length' out/bom.cdx.json)"
+            echo "- purl あり: $(wc -l < out/purls.txt)"
+            echo "- purl なし: $(wc -l < out/no-purl.txt)"
+            echo "- purl の種類別:"
+            sed -E 's#^pkg:([^/]+)/.*#\1#' out/purls.txt | sort | uniq -c | sed 's/^/  - /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: OSV に purl で照会する
+        run: |
+          set -eu
+          # querybatch は 1 回 1000 件まで。
+          : > out/osv-hits.tsv
+          split -l 1000 out/purls.txt out/chunk.
+          for c in out/chunk.*; do
+            jq -R -s 'split("\n") | map(select(length>0)) | {queries: map({package: {purl: .}})}' "$c" > req.json
+            curl -fsS -X POST https://api.osv.dev/v1/querybatch \
+              -H 'Content-Type: application/json' --data-binary @req.json > res.json
+            paste "$c" <(jq -r '.results[] | [(.vulns // [])[].id] | join(",")' res.json) \
+              | awk -F'\t' '$2 != ""' >> out/osv-hits.tsv
+          done
+          rm -f out/chunk.*
+          {
+            echo "- OSV に当たった purl: $(wc -l < out/osv-hits.tsv)"
+            echo "- node 本体らしき component:"
+            jq -r '.components[] | select(.name == "node" or .name == "nodejs") | "  - \(.type) \(.name) \(.version // "") purl=\(.purl // "なし") cpe=\(.cpe // "なし")"' out/bom.cdx.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: CVE-2026-143945 の OSV 上の記述を取る
+        if: matrix.image.name == 'devcontainer-base'
+        run: |
+          set -u
+          curl -sS https://api.osv.dev/v1/vulns/CVE-2026-143945 > out/CVE-2026-143945.osv.json || true
+          {
+            echo "- CVE-2026-143945 on OSV:"
+            jq -r '"  - id=\(.id // "なし") aliases=\(.aliases // [] | join(",")) affected=\([.affected[]? | (.package.purl // ((.package.ecosystem // "-") + ":" + (.package.name // "-")))] | join(","))"' out/CVE-2026-143945.osv.json 2>/dev/null || echo "  - 取得できない"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ matrix.image.name }}
+          path: out/
+          if-no-files-found: error
