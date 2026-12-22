@@ -21,9 +21,9 @@ jobs:
       matrix:
         image:
           - name: devcontainer-base
-            ref: ghcr.io/himorogy/devcontainer-base:4
+            ref: ghcr.io/himorogy/devcontainer-base:4.0.1
           - name: egress-proxy
-            ref: ghcr.io/himorogy/egress-proxy:1
+            ref: ghcr.io/himorogy/egress-proxy:2.0.0
     env:
       SYFT_VERSION: "1.58.0"
       SYFT_REGISTRY_AUTH_AUTHORITY: ghcr.io
