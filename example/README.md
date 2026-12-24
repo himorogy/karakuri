@@ -91,10 +91,10 @@ export KARAKURI_ORG=acme
 ```
 
 ```sh
-karakuri-prod-run app 1234567890abcdef1234567890abcdef12345678 deploy
+kt-prod-run app 1234567890abcdef1234567890abcdef12345678 deploy
 ```
 
-`karakuri-prod-run app <sha> <task>` は install を挟んでからタスクランナー経由で `<task>` を
+`kt-prod-run app <sha> <task>` は install を挟んでからタスクランナー経由で `<task>` を
 実行し、`pnpm install --frozen-lockfile && pnpm <task>` を組み立てる（既定のタスクランナーは
 pnpm、`KARAKURI_PROD_INSTALL` / `KARAKURI_PROD_RUN` で上書きできる）。scripts の中で dotenvx を
 呼ぶときは `_dotenvx` と書く（下記「挙動と制約」を参照 — `pnpm <task>` は `node_modules/.bin` を
@@ -102,9 +102,9 @@ PATH の先頭に積むため、素の `dotenvx` はプロジェクトのロー�
 
 broker の標準は Bitwarden CLI（`host-tools/broker-bitwarden.sh`）。bw 本体は native ビルドを GitHub Releases から取得し、SHA-256 照合の上 `~/.dev-broker/bw` のような PATH の外の固定パスに配置する（手順は [`host-tools/README.md`](../host-tools/README.md) の「bw 本体を用意する」。これは karakuri の配布物ではないので clone には含まれない）。鍵束は Secure Note に dotenv 全文で格納し、チーム共有分（DOTENV_PRIVATE_KEY_PROD 等）は共有コレクションの項目、個人分（fine-scoped GH_TOKEN 等）は個人の項目に分ける。
 
-項目名は `env/<project>/shared/prod,env/<project>/prod`（共有 → 個人の順、カンマ区切りで複数項目をマージでき、同名キーは後勝ち）という規約で、以前はこれをプロジェクトごとのラッパースクリプトへ手で書いていたが、いまは `karakuri.sh` 内の `karakuri-broker-env` 関数がこの項目名を組み立てる。プロジェクトごとのラッパーはもう要らない。
+項目名は `env/<project>/shared/prod,env/<project>/prod`（共有 → 個人の順、カンマ区切りで複数項目をマージでき、同名キーは後勝ち）という規約で、以前はこれをプロジェクトごとのラッパースクリプトへ手で書いていたが、いまは `karakuri.sh` 内の `kt-broker-env` 関数がこの項目名を組み立てる。プロジェクトごとのラッパーはもう要らない。
 
-broker は差し替え可能というのが契約（各テンプレート冒頭に記載）で、`karakuri.sh` もこれを引き継いでいる。標準の Bitwarden 実装から差し替えるには `karakuri-broker-command` / `karakuri-broker-env` の 2 関数を（`source` した後で）再定義すればよい — broker 固有の知識はこの 2 関数だけに閉じ込められているので、他の関数はここが返すものしか見ない。macOS Keychain を使う代替もある（`broker-macos-keychain.sh`。登録・更新は対になる `broker-macos-keychain-set.sh` で行う — Keychain のプロンプトが 1 行しか受けないため base64 で畳む等の面倒をツールが見る）。1Password 等も、dotenv 全文を stdout に出すラッパーを書けば同じ契約を満たす。
+broker は差し替え可能というのが契約（各テンプレート冒頭に記載）で、`karakuri.sh` もこれを引き継いでいる。標準の Bitwarden 実装から差し替えるには `kt-broker-command` / `kt-broker-env` の 2 関数を（`source` した後で）再定義すればよい — broker 固有の知識はこの 2 関数だけに閉じ込められているので、他の関数はここが返すものしか見ない。macOS Keychain を使う代替もある（`broker-macos-keychain.sh`。登録・更新は対になる `broker-macos-keychain-set.sh` で行う — Keychain のプロンプトが 1 行しか受けないため base64 で畳む等の面倒をツールが見る）。1Password 等も、dotenv 全文を stdout に出すラッパーを書けば同じ契約を満たす。
 
 ### 挙動と制約
 
@@ -121,15 +121,15 @@ stdin が secret の搬送路のため `run` の対話 TTY とは両立しない
 
 ```sh
 # 端末 1: 土台を前面で起動する。broker の認可プロンプトも entrypoint のログもここに出る
-karakuri-prod-base app 1234567890abcdef1234567890abcdef12345678
+kt-prod-up app 1234567890abcdef1234567890abcdef12345678
 
 # 端末 2: entrypoint 完了（clone 済み・sleep 稼働）後に入る
-karakuri-prod-shell app
+kt-prod-shell app
 ```
 
 **コンテナを名前で引いて `head -1` で選んではいけない。** compose.prod.yaml は全プロジェクトで 1 枚を共有できる設計なので、compose project 名を明示しないと、どのプロジェクトの prod を起動しても同じ名前になる。複数のプロジェクトの土台を同時に立てていると、名前で引くフィルタが全部に一致し、`head -1` がそのうち一つを黙って選ぶ。入った先には別プロジェクトの鍵が注入済みで、`/src` には別プロジェクトのコードが clone されている。選択が黙って行われるため、入った本人が気づけない。
 
-`karakuri-prod-base` は `COMPOSE_PROJECT_NAME` をプロジェクトごとに振り、`karakuri-prod-shell` はそれを使って compose 経由でコンテナを引く。該当が 0 件でも複数件でも、推測せずに失敗する。
+`kt-prod-up` は `COMPOSE_PROJECT_NAME` をプロジェクトごとに振り、`kt-prod-shell` はそれを使って compose 経由でコンテナを引く。該当が 0 件でも複数件でも、推測せずに失敗する。
 
 entrypoint 完了後に exec するため `/run/secrets` は注入済み。1 回の注入・clone でセッションを維持でき、その中で dryrun と適用を続けられる。退出後は端末 1 の Ctrl-C で終了・回収（`--rm`）。`sleep infinity` ではなく時間を切っておくと、stop 忘れがそのまま放置されない。
 
@@ -144,29 +144,30 @@ dev 鍵（`DOTENV_PRIVATE_KEY_LOCAL` / `_DEVELOPMENT`、dev 用の fine-scoped G
 1. dev 鍵束を Bitwarden に用意する。個人分は `env/<project>/dev`、チーム共有分は共有コレクションの `env/<project>/shared/dev`、**全プロジェクト共通の個人分は `env/_common/dev`**（`_` 接頭辞はプロジェクト名との衝突回避。プロジェクト slug は kebab-case とし、`_` 始まりのプロジェクトを作らない）
 
    `env/_common/dev` に置くものの代表が **`SSH_AUTHORIZED_KEYS`**（値 = 自分の SSH 公開鍵 1 行、`ssh-ed25519 AAAA... user@host` の形そのまま）。devcontainer-base v2 の sshd が `/run/secrets/SSH_AUTHORIZED_KEYS` を認可鍵として直接読むため、これだけで SSH port forwarding のログインが有効になる（[PORT-FORWARDING.md](../images/devcontainer-base/PORT-FORWARDING.md)）。受託案件などプロジェクト単位で別の鍵を使う場合は `env/<project>/dev` に同名キーを置けば後勝ちで上書きされる
-2. ホストで `karakuri-dock -p app-dev -b app up` を実行し、起動と注入を済ませる。未起動なら起動し、secret が未注入なら broker の出力を `docker exec -i` 経由でコンテナ内の取込スクリプトへパイプして、鍵を `/run/secrets/<VAR 名>`（tmpfs、umask 077）へ書く。`up` を付けると port forwarding まで済ませたところで止まり、対話シェルは開かない。
+2. ホストで `kt-dev-up -p app-dev -b app` を実行し、起動と注入を済ませる。未起動なら起動し、secret が未注入なら broker の出力を `docker exec -i` 経由でコンテナ内の取込スクリプトへパイプして、鍵を `/run/secrets/<VAR 名>`（tmpfs、umask 077）へ書く。port forwarding まで済ませたところで終わり、対話シェルは開かない。
 
    ```sh
-   karakuri-dock -p app-dev -b app up
+   kt-dev-up -p app-dev -b app
    ```
 
    項目名を「共有 → 共通個人 → プロジェクト個人」の順に並べるのは `karakuri.sh` が引き受ける（同名キーは後勝ち = 右ほど強い。プロジェクト個人が共通個人を上書きする）。以前はこの組み立てを `.zshrc` の関数として手で書いていた
 
    `-p` は compose project 名で、`.devcontainer/docker-compose.yaml` の `name:` の値そのもの（雛形どおりなら `<project>-dev`）を渡す。`-b` は broker アイテムキーで、省略時は `-p` の値を使う。上の Bitwarden 側の項目名（`env/<project>/dev` 等）は素のプロジェクト名で付けるため、`-b` に明示的に渡す。サービス名が `dev` 以外なら `-s` で指定する
 
-   コンテナ内のサービスへホストのブラウザから到達するには、続けて `karakuri-port-forward devc-app-dev` で port forwarding を張る（VS Code の自動転送を使う場合は不要）。引数は `~/.ssh/config` の `Host devc-app-dev` と同じ、完全な ssh Host 名を渡す（`karakuri-port-forward` は受け取った名前をそのまま ssh host として使うだけで、compose project 名からの組み立てはしない）。初回だけ `~/.ssh/config` の設定が要り、macOS では loopback エイリアスの用意（`karakuri-loopback install` を 1 回、プロジェクトごとに `karakuri-loopback add <addr> <hostname>`）も要る。
+   コンテナ内のサービスへホストのブラウザから到達するには、続けて `kt-port-forward devc-app-dev` で port forwarding を張る（VS Code の自動転送を使う場合は不要）。引数は `~/.ssh/config` の `Host devc-app-dev` と同じ、完全な ssh Host 名を渡す（`kt-port-forward` は受け取った名前をそのまま ssh host として使うだけで、compose project 名からの組み立てはしない）。初回だけ `~/.ssh/config` の設定が要り、macOS では loopback エイリアスの用意（`kt-loopback install` を 1 回、プロジェクトごとに `kt-loopback add <addr> <hostname>`）も要る。
 
-   ターミナルからコンテナへ入るのは `karakuri-dock`。compose project 名・broker アイテムキー・ssh Host 別名・service 名・workspace を引数で受け取るだけで `<project>-dev` のような規約は組み立てないため、その組み立ては利用者側の短い関数に任せる（karakuri の配布物には `dock` という名前の関数は含めない）。`~/.zshrc` あるいは `~/.bash_profile` に置く:
+   ターミナルからコンテナへ入るのは `kt-dev-shell`。`kt-dev-up` も `kt-dev-shell` も、compose project 名などの値を引数で受け取るだけで `<project>-dev` のような規約は組み立てないため、その組み立ては利用者側の起動と入室の 2 つの短い関数に任せる（karakuri の配布物には `dock-up` / `dock-shell` のような名前の関数は含めない）。`~/.zshrc` あるいは `~/.bash_profile` に置く:
 
    ```sh
-   dock() { karakuri-dock -p "$1-dev" -b "$1" -H "devc-$1-dev" -w "/workspaces/$1" "${@:2}"; }
+   dock-up() { kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1-dev" "${@:2}"; }
+   dock-shell() { kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"; }
    ```
 
    bash（`~/.bash_profile`）に貼る場合、閉じ括弧の前の `;` は省略できない（zsh は省略できる。この違いを踏んで `syntax error: unexpected end of file` を実機で踏んだ）。
 
-   `-p` と `-b` と `-H` は別物。`-p` は compose project 名（`<project>-dev`）、`-b` は broker アイテムキー（素のプロジェクト名。`karakuri-dock` が注入時に引くのと同じ `env/<project>/...`）、`-H` は完全な ssh Host 名（省略時は `-p` の値。`~/.ssh/config` の Host 別名を compose project 名と別にしたい場合に指定する。`devc-` のような接頭辞は補われないので、渡すのは `~/.ssh/config` に書いた Host 名そのもの）で、`karakuri-dock` はどれも一方から他方を組み立てない。
+   `-p` と `-b` と `-H` は別物。`-p` は compose project 名（`<project>-dev`）、`-b` は broker アイテムキー（素のプロジェクト名。`kt-dev-up` が注入時に引くのと同じ `env/<project>/...`）、`-H` は完全な ssh Host 名（省略時は `-p` の値。`~/.ssh/config` の Host 別名を compose project 名と別にしたい場合に指定する。`devc-` のような接頭辞は補われないので、渡すのは `~/.ssh/config` に書いた Host 名そのもの）で、`kt-dev-up` はどれも一方から他方を組み立てない。
 
-   `dock app` で「起動 → 未注入なら注入 → port forwarding → 対話シェル」まで 1 コマンドで済む。`dock app up` を付けると、対話シェルを開く手前（起動・注入・port forwarding まで）で止まる。いずれも手順は [PORT-FORWARDING.md](../images/devcontainer-base/PORT-FORWARDING.md)
+   `dock-up app` で「起動 → 未注入なら注入 → port forwarding」まで済ませ、`dock-shell app` で対話シェルに入る。`dock-shell` は起動も注入もしないので、停止中や未注入のコンテナには `dock-up` を先に打つ。port forwarding の手順は [PORT-FORWARDING.md](../images/devcontainer-base/PORT-FORWARDING.md)
 
    注入した鍵を npm scripts から使うツール（dotenvx / wrangler / gh）は、scripts 内では **`_` 付きの名前**で書く。pnpm/npm は scripts 実行時に `node_modules/.bin` を PATH 先頭へ差し込むため、素の名前はプロジェクトローカルのバイナリに解決されて shim（鍵注入）が迂回される。`_dotenvx` 等はコンテナ側が用意する明示呼び名で、鍵を注入したうえでローカル版（あればそれ、なければイメージ同梱版）を実行する:
 
@@ -199,7 +200,7 @@ dev compose 側の前提（`images/devcontainer-base/examples/docker-compose.yam
   `postStartCommand` を飛ばすため egress-guard が適用されない
 - `env_file` 節は使わない
 
-注入を忘れた場合は下流の認証失敗として顕在化する（shim は不在なら素通し。ただし dotenvx だけは `--strict` が無いと復号失敗が沈黙する）。`/run` は tmpfs なので、コンテナの再作成だけでなく停止 → 再起動でも消える。**コンテナの起動は `karakuri-dock -p app-dev -b app up`（または devcontainer CLI）で行う**運用になる。未注入なら `up` が起動と同じ呼び出しの中で注入まで済ませる。
+注入を忘れた場合は下流の認証失敗として顕在化する（shim は不在なら素通し。ただし dotenvx だけは `--strict` が無いと復号失敗が沈黙する）。`/run` は tmpfs なので、コンテナの再作成だけでなく停止 → 再起動でも消える。**コンテナの起動は `kt-dev-up -p app-dev -b app`（または devcontainer CLI）で行う**運用になる。未注入なら `kt-dev-up` が起動と同じ呼び出しの中で注入まで済ませる。
 
 この方式は dev container 内のエージェントから鍵を隠すためのものではない。エージェントは同一 UID で動くため `/run/secrets` を直接読めるし、shim 経由でツールも使える — 原理的に隠せない。守れるのは、ホスト上の保管状態（恒久平文の廃止）と、environ 常駐に伴う意図しない書き出し面（`docker inspect` の `Config.Env`・コアダンプ・Node diagnostic report・全子プロセスへの無差別継承）である。
 

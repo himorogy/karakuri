@@ -15,42 +15,64 @@ workspace の中に置くと、そこに常駐する LLM エージェントが�
 
 ## 同梱されているコマンド
 
-`karakuri.sh` は source して使う関数ファイルで、下の `karakuri-*` はすべてここが定義する。
-一覧と、環境変数の説明・現在値は `karakuri-help` が出す。
+`karakuri.sh` は source して使う関数ファイルで、下の `kt-*` はすべてここが定義する。
+一覧と、環境変数の説明・現在値は `kt-help` が出す。
 
 **鍵を出す**
 
-- `karakuri-broker-command` / `karakuri-broker-env` — broker の実行ファイルと、それへ渡す環境変数を決める差し替え点
+- `kt-broker-command` / `kt-broker-env` — broker の実行ファイルと、それへ渡す環境変数を決める差し替え点
 - `broker-bitwarden.sh` — Bitwarden CLI を呼ぶ標準の broker
 
 **鍵を渡す**
 
-- `karakuri-dock ... up` — dev container を起動し、未注入なら鍵を注入して、入室の手前で止まる（注入先が tmpfs なので、起動はこれで行う）
-- `karakuri-run` — コンテナを経由せず、ホストで実行するコマンドへ鍵を渡す
-- `karakuri-prod-run` — 使い捨ての prod コンテナで、指定した commit sha へ復元したコードに対してタスクランナー経由でタスクを実行する（依存の install を挟む）
-- `karakuri-prod-base` / `karakuri-prod-shell` — 対話 prod 作業の土台を起動し、別の端末からそこへ入る
+- `kt-dev-up` — dev container を起動し、未注入なら鍵を注入して、port forwarding まで済ませる（注入先が tmpfs なので、起動はこれで行う）
+- `kt-run` — コンテナを経由せず、ホストで実行するコマンドへ鍵を渡す
+- `kt-prod-run` — 使い捨ての prod コンテナで、指定した commit sha へ復元したコードに対してタスクランナー経由でタスクを実行する（依存の install を挟む）
+- `kt-prod-up` / `kt-prod-shell` — 対話 prod 作業の土台を起動し、別の端末からそこへ入る（`kt-prod-up` は `kt-dev-up` と違い前面で動き続ける）
 
 **コンテナへ入る**
 
-- `karakuri-dock` — dev container を使える状態にしてから入る
-- `dock.sh` — `karakuri-dock` の実行ファイル版で、シェル関数を見ない ssh の `ProxyCommand` からは絶対パスでこちらを呼ぶ
+- `kt-dev-shell` — 起動・注入済みの dev container へ入る（起動も注入もしない）
+- `dock.sh` — `kt-dev-up` / `kt-dev-shell` が呼ぶ実行ファイルで、シェル関数を見ない ssh の `ProxyCommand` からは絶対パスでこちらを呼ぶ
 
 **転送と名前解決**
 
-- `karakuri-port-forward` — ssh の転送を張り直す
-- `karakuri-loopback` — `/etc/hosts` と loopback 別名を設定する
+- `kt-port-forward` — ssh の転送を張り直す
+- `kt-loopback` — `/etc/hosts` と loopback 別名を設定する
 
 このほかに `shims/_dotenvx`（ホスト側の dotenvx shim）と `compose.prod.yaml`（prod コンテナの定義のひな形）が入っている。
 `dev-inject.sh` / `prod-run.sh` / `host-run.sh` / `loopback-setup.sh` は上の関数が呼ぶ下位スクリプトで、直接打つ必要はない。
 
 `proxy-log-setup.sh` と `proxy-log/` は、`karakuri.sh` の関数からは呼ばれない独立したツールで、直接実行する（詳細は下の「egress-proxy のアクセスログを保管庫へ書き出す」）。
 
+## 旧名との対応
+
+公開する関数の接頭辞は `karakuri-` から `kt-`（karakuri tools の略）へ変わった。
+
+| 旧名 | 新名 |
+| --- | --- |
+| `karakuri-dock ... up` | `kt-dev-up` |
+| `karakuri-dock ...`（`up` なし） | `kt-dev-up` の後に `kt-dev-shell` |
+| `karakuri-prod-base` | `kt-prod-up` |
+| `karakuri-prod-run` | `kt-prod-run` |
+| `karakuri-prod-shell` | `kt-prod-shell` |
+| `karakuri-run` | `kt-run` |
+| `karakuri-port-forward` | `kt-port-forward` |
+| `karakuri-loopback` | `kt-loopback` |
+| `karakuri-help` | `kt-help` |
+| `karakuri-broker-command` | `kt-broker-command` |
+| `karakuri-broker-env` | `kt-broker-env` |
+
+broker の 2 つを除く旧名は、新しい名前を示して非ゼロで終わる。
+これらは次のメジャー版で消す。
+`karakuri-broker-command` / `karakuri-broker-env` を再定義している場合は新名へ改める。旧名の定義が残っていると、broker を使うコマンドは止まる。
+
 ## 推奨の使い方
 
 ### 初回インストール
 
 実測しているのは macOS と Windows(Git Bash / MSYS2)。Linux は未検証。
-既知の制限として、`karakuri-loopback` は macOS 以外では何もせずに終わるので、Linux では `/etc/hosts` の管理ブロックが書かれない。
+既知の制限として、`kt-loopback` は macOS 以外では何もせずに終わるので、Linux では `/etc/hosts` の管理ブロックが書かれない。
 Linux で SSH 経路のホスト名を使うなら、`/etc/hosts` へ自分で書く。
 Windows で書かなくてよいのは、Git Bash の `/etc/hosts` が Windows の名前解決に使われないからで、Linux ではこの前提が成り立たない。
 clone と `.zshrc` への追記の手順は [`DEVCONTAINER.md`](../DEVCONTAINER.md) の「共通セットアップ」にある。
@@ -80,20 +102,21 @@ git -C ~/.config/karakuri checkout host-tools-v<new>
 alias は関数にも効き、引数もそのまま渡るので、下をそのまま `.zshrc` / `.bashrc` へ写せばよい。
 
 ```sh
-alias pf='karakuri-port-forward'
-alias prod-run='karakuri-prod-run'
-alias prod-base='karakuri-prod-base'
-alias prod-shell='karakuri-prod-shell'
+alias pf='kt-port-forward'
+alias prod-run='kt-prod-run'
+alias prod-up='kt-prod-up'
+alias prod-shell='kt-prod-shell'
 ```
 
-`karakuri-dock` だけは alias ではなく短い関数にする。
+`kt-dev-up` と `kt-dev-shell` は alias ではなく短い関数にする。
 compose project 名・broker アイテムキー・ssh Host 別名・workspace を引数で受け取るだけで `<project>-dev` のような規約を組み立てないので、引数をそのまま渡す口しか持たない alias では足りない。
 
 ```sh
-dock() { karakuri-dock -p "$1-dev" -b "$1" -H "devc-$1-dev" -w "/workspaces/$1" "${@:2}"; }
+dock-up() { kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1-dev" "${@:2}"; }
+dock-shell() { kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"; }
 ```
 
-これを配布物に入れないのは、`dock` という汎用的な名前を利用者のシェルへ勝手に持ち込まないためである。
+これを配布物に入れないのは、汎用的な名前を利用者のシェルへ勝手に持ち込まないためである。
 bash に貼る場合、閉じ括弧の前の `;` は省略できない（zsh は省略できる）。
 
 環境変数はこの形で設定する。
@@ -121,7 +144,7 @@ PATH 上のディレクトリへ置くと、バージョンマネージャの sh
 broker が呼ぶ実体は `KARAKURI_BW_BIN` で絶対パスを名指しする（設定例は上記「alias と設定の例」）。
 
 鍵束は Secure Note に dotenv 形式の全文で置き、チーム共有分と個人分を別の項目に分ける。
-項目名は `karakuri-broker-env <dev|prod> <project>` が出す。
+項目名は `kt-broker-env <dev|prod> <project>` が出す。
 
 **`BW_SESSION` をシェルへ export して常駐させない**
 常駐している間は、同一ユーザーで走る任意のプロセスが無認可で vault を読める。
@@ -130,17 +153,17 @@ broker が呼ぶ実体は `KARAKURI_BW_BIN` で絶対パスを名指しする（
 
 **何のために**
 dev container の `/run/secrets` は tmpfs で、コンテナを起動するたびに空になる。
-起動のたびに broker から注入し直す経路も、注入まで含めた入室も `karakuri-dock` が持つ（`up` を付けると入室の手前、注入が済んだところで止まる）。
+起動のたびに broker から注入し直す経路は `kt-dev-up` が持ち、入室は `kt-dev-shell` が分けて持つ（`kt-dev-shell` は起動も注入もしない）。
 
 **どう動くか**
-SSH port forwarding（`karakuri-port-forward`）を使う場合は、`~/.ssh/config` の設定と、初回 1 回の `karakuri-loopback install` が要る。
+SSH port forwarding（`kt-port-forward`）を使う場合は、`~/.ssh/config` の設定と、初回 1 回の `kt-loopback install` が要る。
 設定の書き方と、`ProxyCommand` に `dock.sh` の絶対パスを書く理由は [`images/devcontainer-base/PORT-FORWARDING.md`](../images/devcontainer-base/PORT-FORWARDING.md) にある。
 
-停止は自由だが、起動は `karakuri-dock up`（または devcontainer CLI）で行う。
-それ以外で起動した dev は、次の `up` で再起動される。
+停止は自由だが、起動は `kt-dev-up`（または devcontainer CLI）で行う。
+それ以外で起動した dev は、次の `kt-dev-up` で再起動される。
 
-devcontainer CLI がコンテナを作成している最中（`postCreateCommand` の実行中）に `up` しない。
-secret 未注入なので再起動になり、`postCreateCommand` が途中で止まる（firewall は `up` が適用するので健全性には影響しない。止まった `postCreateCommand` は再作成でやり直す）。
+devcontainer CLI がコンテナを作成している最中（`postCreateCommand` の実行中）に `kt-dev-up` を打たない。
+secret 未注入なので再起動になり、`postCreateCommand` が途中で止まる（firewall は `kt-dev-up` が適用するので健全性には影響しない。止まった `postCreateCommand` は再作成でやり直す）。
 
 **保証**
 [`tests/dev-inject.test.sh`](./tests/dev-inject.test.sh)、[`tests/dock.test.sh`](./tests/dock.test.sh)、[`tests/loopback-setup.test.sh`](./tests/loopback-setup.test.sh)、[`tests/karakuri.test.sh`](./tests/karakuri.test.sh)。
@@ -154,10 +177,10 @@ dev が書いたコードを prod が実行する経路の唯一のゲートは 
 
 先に compose ファイルを置く（下記「compose ファイルの置き場所と digest」）。
 
-`package.json` の `scripts` に `_dotenvx get -f .env.prod` を書いたタスク（例: `get-secrets`）を用意し、`karakuri-prod-run` で呼ぶ。
+`package.json` の `scripts` に `_dotenvx get -f .env.prod` を書いたタスク（例: `get-secrets`）を用意し、`kt-prod-run` で呼ぶ。
 
 ```sh
-karakuri-prod-run acme/app <sha> get-secrets
+kt-prod-run acme/app <sha> get-secrets
 ```
 
 scripts の中では `_dotenvx` と書く（理由は `images/runtime-base/Dockerfile` の shim の節）。
@@ -167,8 +190,8 @@ stdin が secret の搬送路なので、`docker compose run` の対話 TTY と�
 二段構えにする。
 
 ```sh
-karakuri-prod-base acme/app <sha>   # 端末 1。前面で動かす
-karakuri-prod-shell app             # 端末 2
+kt-prod-up acme/app <sha>   # 端末 1。kt-dev-up と違い、前面で動き続ける
+kt-prod-shell app             # 端末 2
 ```
 
 **実測の範囲**
@@ -204,16 +227,16 @@ karakuri-prod-shell app             # 端末 2
 **保証**
 [`tests/broker-bitwarden.test.sh`](./tests/broker-bitwarden.test.sh)。
 
-### ホストで実行するコマンドへ鍵を渡す（`karakuri-run` と `_dotenvx`）
+### ホストで実行するコマンドへ鍵を渡す（`kt-run` と `_dotenvx`）
 
 **何のために**
 Electron やネイティブ拡張を持つプロジェクトなど、ホストでしかビルドできないものにも鍵が要る。
-`karakuri-run` が broker から取り出した鍵を environ に置いてコマンドを起動し、`_dotenvx` がその鍵の有無を関門にする。
+`kt-run` が broker から取り出した鍵を environ に置いてコマンドを起動し、`_dotenvx` がその鍵の有無を関門にする。
 
 ```sh
-karakuri-run -b <broker-key> [-e dev|prod] -- <cmd> [args...]
+kt-run -b <broker-key> [-e dev|prod] -- <cmd> [args...]
 
-karakuri-run -b acme -- dotenvx run -f .env -- pnpm build
+kt-run -b acme -- dotenvx run -f .env -- pnpm build
 ```
 
 **どう動くか**
@@ -244,7 +267,7 @@ Windows runner でも同じレシピが成立する——パスは runner のテ
 利用側が受け入れのために行う作業:
 
 - `package.json` の dotenvx 呼び出しを `_dotenvx` へ揃える
-- ホスト実行の入口を `karakuri-run` 経由にする
+- ホスト実行の入口を `kt-run` 経由にする
 - プロジェクトの devDependencies に `@dotenvx/dotenvx` を入れる
 - ワークツリーに置いていた dotenvx の私鍵ファイルを消す
 - CI に shim ディレクトリの `PATH` を足す（上記レシピ）

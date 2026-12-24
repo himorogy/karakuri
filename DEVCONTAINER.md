@@ -64,12 +64,15 @@ xattr -d com.apple.quarantine ~/.dev-broker/bw
 export KARAKURI_BW_BIN="$HOME/.dev-broker/bw"
 . ~/.config/karakuri/host-tools/karakuri.sh
 
-function dock() {
-  karakuri-dock -p "$1-dev" -b "$1" -H "devc-$1" -w "/workspaces/$1" "${@:2}"
+function dock-up() {
+  kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1" "${@:2}"
+}
+function dock-shell() {
+  kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"
 }
 ```
 
-- 初回 1 回だけ `karakuri-loopback install` を実行する
+- 初回 1 回だけ `kt-loopback install` を実行する
   - `/etc/hosts` の管理ブロックと、loopback 別名を再起動を跨いで張り直す LaunchDaemon を置く
   - sudo のパスワードを聞かれる
 
@@ -109,9 +112,9 @@ git clone https://github.com/<org>/<project>.git
 ### B-2. SSH Config の追加 と loopback の設定
 
 - 本プロジェクトで使用する loopback アドレス（ex. 127.0.1.1）とホスト（ex. <project>.test）を決める
-  - 他プロジェクトと重複しないものを選択すること。設定済みの値は `karakuri-loopback list` で確認できる
-- `karakuri-loopback` コマンドを使用して `/etc/hosts` にエントリを追加
-  - ex. `karakuri-loopback add 127.0.1.1 <project>.test`
+  - 他プロジェクトと重複しないものを選択すること。設定済みの値は `kt-loopback list` で確認できる
+- `kt-loopback` コマンドを使用して `/etc/hosts` にエントリを追加
+  - ex. `kt-loopback add 127.0.1.1 <project>.test`
 - SSH Config に下記を追加
   - 使用するポートを明示的に指定する
   - 下記例はプロジェクト共通で使用できるレビューツール crit の設定。ポートフォワーディングをすることにより `http://127.0.1.1:4588` および `http://<project>.test:4588` で crit にアクセスできるようになる
@@ -149,8 +152,8 @@ GH_TOKEN=<個人の GH_TOKEN> # 必須：本レポジトリに限定した Fine-
 
 ### B-4. コンテナの立ち上げ
 
-- Terminal で開発を行う場合: `dock <project>`
-- VSCode / Orca ADE で開発を行う場合: `dock <project> up` でコンテナを立ち上げてから接続する
+- Terminal で開発を行う場合: `dock-up <project>` でコンテナを立ち上げてから `dock-shell <project>` で入る
+- VSCode / Orca ADE で開発を行う場合: `dock-up <project>` でコンテナを立ち上げてから接続する
 
 いずれも bitwarden のパスワードを入力するとコンテナが立ち上がります。
 

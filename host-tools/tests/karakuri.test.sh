@@ -89,7 +89,7 @@ chmod +x "$FAKE_BIN_DIR/broker-bitwarden.sh"
 
 # --- フェイク docker -----------------------------------------------------------
 # コンテナ特定は `docker compose ps` ではなく素の `docker ps` のラベル絞り
-# （理由は karakuri.sh の karakuri-prod-shell の直上）。サブコマンドで分岐して、
+# （理由は karakuri.sh の kt-prod-shell の直上）。サブコマンドで分岐して、
 # それぞれ引数を記録する。
 cat >"$FAKE_BIN_DIR/docker" <<'FAKE_DOCKER'
 #!/usr/bin/env bash
@@ -119,7 +119,7 @@ chmod +x "$FAKE_BIN_DIR/docker"
 # 1 回の操作で複数回呼ばれる。順序も見たい）。
 #
 # `ssh -G` だけは別のファイルへ記録する。あれは接続も転送もせず設定を解決
-# するだけの呼び出しで、karakuri-port-forward が「張る／落とす」ために呼ぶ ssh とは
+# するだけの呼び出しで、kt-port-forward が「張る／落とす」ために呼ぶ ssh とは
 # 役目が違う。同じログに混ぜると、「1 本目は -O exit である」「-fN が出た」
 # という検査が崩れ、逆に「検査そのものが走っていない」ことを見たい側は
 # -G の行を数え直す羽目になる。
@@ -172,7 +172,7 @@ chmod +x "$FAKE_BIN_DIR/ifconfig"
 #
 # dock.sh はモードごとに挙動と終了コードを分ける。呼ばれるたびに
 # FAKE_SEQUENCE_LOG へ `dock:<mode>` を追記する。dev-inject.sh・ssh のフェイク
-# も同じログへ追記するので、karakuri-dock の呼び出し順を突き合わせて確認できる。
+# も同じログへ追記するので、kt-dev-up の呼び出し順を突き合わせて確認できる。
 cat >"$FAKE_BIN_DIR/dock.sh" <<'FAKE_DOCK'
 #!/usr/bin/env bash
 mode="default"
@@ -500,7 +500,7 @@ run_suite() {
 	# --- <org/repo> の解決 -------------------------------------------------------
 	echo "[$s] repository spec is resolved from one argument"
 	reset_env
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy
 
 	assert_rc_zero "[$s] <org>/<repo> form succeeds"
 	assert_env_has "GIT_REPO=https://github.com/acme/app.git" "[$s] <org>/<repo> becomes the clone URL"
@@ -508,20 +508,20 @@ run_suite() {
 
 	reset_env
 	export KARAKURI_ORG=acme
-	run_case karakuri-prod-run app "$BASE_SHA" deploy
+	run_case kt-prod-run app "$BASE_SHA" deploy
 
 	assert_rc_zero "[$s] bare <repo> succeeds when KARAKURI_ORG is set"
 	assert_env_has "GIT_REPO=https://github.com/acme/app.git" "[$s] KARAKURI_ORG fills in the missing org"
 
 	reset_env
-	run_case karakuri-prod-run app "$BASE_SHA" deploy
+	run_case kt-prod-run app "$BASE_SHA" deploy
 
 	assert_rc_nonzero "[$s] bare <repo> without KARAKURI_ORG fails"
 	assert_stderr_has "KARAKURI_ORG" "[$s] the error names KARAKURI_ORG"
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] prod-run.sh is not invoked when the org cannot be resolved"
 
 	reset_env
-	run_case karakuri-prod-run acme/team/app "$BASE_SHA" deploy
+	run_case kt-prod-run acme/team/app "$BASE_SHA" deploy
 
 	assert_rc_nonzero "[$s] more than one '/' in the spec fails"
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] prod-run.sh is not invoked for a malformed spec"
@@ -529,18 +529,18 @@ run_suite() {
 	# --- compose project 名 ------------------------------------------------------
 	echo "[$s] COMPOSE_PROJECT_NAME is per repository"
 	reset_env
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy
 	assert_env_has "COMPOSE_PROJECT_NAME=prod-app" "[$s] prod-run sets COMPOSE_PROJECT_NAME=prod-<repo>"
 
 	reset_env
-	run_case karakuri-prod-base acme/app "$BASE_SHA"
-	assert_env_has "COMPOSE_PROJECT_NAME=prod-app" "[$s] prod-base sets COMPOSE_PROJECT_NAME=prod-<repo>"
-	assert_argv_has "sleep" "[$s] prod-base runs sleep as the base command"
+	run_case kt-prod-up acme/app "$BASE_SHA"
+	assert_env_has "COMPOSE_PROJECT_NAME=prod-app" "[$s] prod-up sets COMPOSE_PROJECT_NAME=prod-<repo>"
+	assert_argv_has "sleep" "[$s] prod-up runs sleep as the base command"
 
 	# --- prod-run: install 段と sh -c ---------------------------------------------
 	echo "[$s] the install stage decides whether sh -c is used"
 	reset_env
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy
 
 	assert_argv_has "sh" "[$s] the default install stage goes through sh -c"
 	assert_argv_has "-c" "[$s] sh is given -c"
@@ -548,7 +548,7 @@ run_suite() {
 
 	reset_env
 	export KARAKURI_PROD_INSTALL=""
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy "a b"
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy "a b"
 
 	assert_rc_zero "[$s] an empty KARAKURI_PROD_INSTALL still runs"
 	assert_argv_lacks "-c" "[$s] an empty KARAKURI_PROD_INSTALL does not go through sh -c"
@@ -559,13 +559,13 @@ run_suite() {
 	reset_env
 	export KARAKURI_PROD_INSTALL=""
 	export KARAKURI_PROD_RUN="npm run"
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy
 
 	assert_argv_has "npm" "[$s] a two-word KARAKURI_PROD_RUN becomes two arguments (first)"
 	assert_argv_has "run" "[$s] a two-word KARAKURI_PROD_RUN becomes two arguments (second)"
 
 	reset_env
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy "a b"
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy "a b"
 	assert_argv_has "pnpm install --frozen-lockfile && pnpm 'deploy' 'a b'" \
 		"[$s] arguments are quoted before being concatenated for sh -c"
 
@@ -573,14 +573,14 @@ run_suite() {
 	echo "[$s] broker-specific environment is built in one place"
 	reset_env
 	export KARAKURI_BW_BIN="/opt/bw"
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy
 
 	assert_env_has "BROKER_BW_ITEM=env/app/shared/prod,env/app/prod" "[$s] prod broker items follow the naming convention"
 	assert_env_has "BROKER_BW_BIN=/opt/bw" "[$s] KARAKURI_BW_BIN reaches the broker"
 	assert_env_has "PROD_BROKER=$FAKE_BIN_DIR/broker-bitwarden.sh" "[$s] the broker next to karakuri.sh is used"
 
 	reset_env
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy
 	if grep -q '^BROKER_BW_BIN=' "$FAKE_ENV_FILE" 2>/dev/null; then
 		ng "[$s] BROKER_BW_BIN is left unset when KARAKURI_BW_BIN is unset"
 	else
@@ -590,13 +590,13 @@ run_suite() {
 	# 差し替え点であることの確認: 同名の関数を後から定義すると、そちらが使われる。
 	reset_env
 	# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
-	run_case_redefined 'karakuri-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
-karakuri-broker-command() { printf "/opt/other-broker\n"; }' \
-		karakuri-prod-run acme/app "$BASE_SHA" deploy
+	run_case_redefined 'kt-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
+kt-broker-command() { printf "/opt/other-broker\n"; }' \
+		kt-prod-run acme/app "$BASE_SHA" deploy
 	assert_rc_zero "[$s] a replaced broker implementation still runs"
 
-	assert_env_has "OTHER_BROKER_REF=prod/app" "[$s] the replaced karakuri-broker-env decides the broker environment"
-	assert_env_has "PROD_BROKER=/opt/other-broker" "[$s] the replaced karakuri-broker-command decides the broker path"
+	assert_env_has "OTHER_BROKER_REF=prod/app" "[$s] the replaced kt-broker-env decides the broker environment"
+	assert_env_has "PROD_BROKER=/opt/other-broker" "[$s] the replaced kt-broker-command decides the broker path"
 	if grep -q '^BROKER_BW_ITEM=' "$FAKE_ENV_FILE" 2>/dev/null; then
 		ng "[$s] the Bitwarden-specific variables are gone once the broker is replaced"
 	else
@@ -705,78 +705,78 @@ karakuri-broker-command() { printf "/opt/other-broker\n"; }' \
 	assert_rc_nonzero "[$s] an unknown argument fails"
 	assert_stderr_has "Usage:" "[$s] an unknown argument prints usage"
 
-	# --- karakuri-run ---------------------------------------------------------------
-	echo "[$s] karakuri-run requires -b, passed before starting host-run.sh"
+	# --- kt-run ---------------------------------------------------------------
+	echo "[$s] kt-run requires -b, passed before starting host-run.sh"
 	reset_env
-	run_case karakuri-run -- echo hi
+	run_case kt-run -- echo hi
 	assert_rc_nonzero "[$s] 否定対照: 項目キーの省略は供給層を起動する前に拒否される (rc)"
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] 否定対照: 項目キーの省略は供給層を起動する前に拒否される (host-run.sh not invoked)"
 
-	echo "[$s] karakuri-run rejects a -b value containing '/'"
+	echo "[$s] kt-run rejects a -b value containing '/'"
 	reset_env
-	run_case karakuri-run -b acme/app -- echo hi
+	run_case kt-run -b acme/app -- echo hi
 	assert_rc_nonzero "[$s] a -b value with '/' fails"
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] host-run.sh is not invoked for a malformed -b value"
 
-	echo "[$s] karakuri-run rejects _common as the broker key regardless of -e"
+	echo "[$s] kt-run rejects _common as the broker key regardless of -e"
 	reset_env
-	run_case karakuri-run -b _common -- echo hi
+	run_case kt-run -b _common -- echo hi
 	assert_rc_nonzero "[$s] -b _common fails under the default -e (dev)"
 	assert_stderr_has "_common" "[$s] the error names _common (dev)"
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] host-run.sh is not invoked when -b is _common (dev)"
 
 	reset_env
-	run_case karakuri-run -e prod -b _common -- echo hi
+	run_case kt-run -e prod -b _common -- echo hi
 	assert_rc_nonzero "[$s] -b _common fails under -e prod too"
 	assert_stderr_has "_common" "[$s] the error names _common (prod)"
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] host-run.sh is not invoked when -b is _common (prod)"
 
-	echo "[$s] karakuri-run rejects a positional argument before '--'"
+	echo "[$s] kt-run rejects a positional argument before '--'"
 	reset_env
-	run_case karakuri-run bogus -b acme -- echo hi
+	run_case kt-run bogus -b acme -- echo hi
 	assert_rc_nonzero "[$s] a positional argument before '--' fails"
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] host-run.sh is not invoked for a positional argument before '--'"
 
 	echo "[$s] 否定対照: 未知の -e は broker を起動する前に拒否される"
 	reset_env
-	run_case karakuri-run -b acme -e staging -- echo hi
+	run_case kt-run -b acme -e staging -- echo hi
 	assert_rc_nonzero "[$s] 否定対照: 未知の -e は broker を起動する前に拒否される (rc)"
-	assert_stderr_has "karakuri-run: unknown -e" "[$s] the error is karakuri-run's own -e validation, not the broker's"
+	assert_stderr_has "kt-run: unknown -e" "[$s] the error is kt-run's own -e validation, not the broker's"
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] 否定対照: 未知の -e は broker を起動する前に拒否される (host-run.sh not invoked)"
 
-	echo "[$s] karakuri-run passes the command after '--' verbatim, unshifted and unshelled"
+	echo "[$s] kt-run passes the command after '--' verbatim, unshifted and unshelled"
 	reset_env
-	run_case karakuri-run -b acme -- echo "hello world" --looks-like-an-option
+	run_case kt-run -b acme -- echo "hello world" --looks-like-an-option
 
-	assert_rc_zero "[$s] karakuri-run succeeds on the happy path"
+	assert_rc_zero "[$s] kt-run succeeds on the happy path"
 	assert_argv_has "echo" "[$s] the command name reaches host-run.sh"
 	assert_argv_has "hello world" "[$s] an argument with embedded spaces stays a single argument"
-	assert_argv_has "--looks-like-an-option" "[$s] an argument that looks like an option after '--' is not interpreted by karakuri-run"
+	assert_argv_has "--looks-like-an-option" "[$s] an argument that looks like an option after '--' is not interpreted by kt-run"
 
-	echo "[$s] karakuri-run defaults to -e dev: shared -> common -> personal (3 items)"
+	echo "[$s] kt-run defaults to -e dev: shared -> common -> personal (3 items)"
 	reset_env
-	run_case karakuri-run -b acme -- echo hi
+	run_case kt-run -b acme -- echo hi
 	assert_env_has "BROKER_BW_ITEM=env/acme/shared/dev,env/_common/dev,env/acme/dev" \
 		"[$s] the default (-e dev) item order matches the existing dev-inject convention"
 	assert_env_has "HOST_BROKER=$FAKE_BIN_DIR/broker-bitwarden.sh" \
 		"[$s] the broker next to karakuri.sh is passed as HOST_BROKER"
 
-	echo "[$s] karakuri-run -e prod: shared -> project (2 items, no common item)"
+	echo "[$s] kt-run -e prod: shared -> project (2 items, no common item)"
 	reset_env
-	run_case karakuri-run -e prod -b acme -- echo hi
+	run_case kt-run -e prod -b acme -- echo hi
 	assert_env_has "BROKER_BW_ITEM=env/acme/shared/prod,env/acme/prod" \
 		"[$s] the -e prod item order matches the existing prod-launch convention"
 
-	echo "[$s] karakuri-run's broker resolution is replaceable, same as the other functions"
+	echo "[$s] kt-run's broker resolution is replaceable, same as the other functions"
 	reset_env
 	# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
-	run_case_redefined 'karakuri-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
-karakuri-broker-command() { printf "/opt/other-broker\n"; }' \
-		karakuri-run -b acme -- echo hi
-	assert_rc_zero "[$s] a replaced broker implementation still runs under karakuri-run"
+	run_case_redefined 'kt-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
+kt-broker-command() { printf "/opt/other-broker\n"; }' \
+		kt-run -b acme -- echo hi
+	assert_rc_zero "[$s] a replaced broker implementation still runs under kt-run"
 
-	assert_env_has "OTHER_BROKER_REF=dev/acme" "[$s] the replaced karakuri-broker-env decides karakuri-run's broker environment"
-	assert_env_has "HOST_BROKER=/opt/other-broker" "[$s] the replaced karakuri-broker-command decides karakuri-run's broker path"
+	assert_env_has "OTHER_BROKER_REF=dev/acme" "[$s] the replaced kt-broker-env decides kt-run's broker environment"
+	assert_env_has "HOST_BROKER=/opt/other-broker" "[$s] the replaced kt-broker-command decides kt-run's broker path"
 
 	# --- shims ディレクトリの PATH 追加 ----------------------------------------------
 	echo "[$s] sourcing karakuri.sh appends the shims directory to PATH, without duplicating it"
@@ -808,33 +808,34 @@ karakuri-broker-command() { printf "/opt/other-broker\n"; }' \
 		ng "[$s] 何度 source しても shim のディレクトリが PATH に重複しない (count: $shims_count, PATH: $dedup_path)"
 	fi
 
-	# --- karakuri-dock: オーケストレーション ---------------------------------------
-	echo "[$s] karakuri-dock calls dock.sh with -p/-s/-w verbatim, never assembling names"
+	# --- kt-dev-up: オーケストレーション ------------------------------------------
+	echo "[$s] kt-dev-up calls dock.sh with -p/-s verbatim, never assembling names"
 	reset_env
-	run_case karakuri-dock -p myproj-dev -s worker -w /workspaces/myproj
+	run_case kt-dev-up -p myproj-dev -s worker
 
-	assert_rc_zero "[$s] karakuri-dock succeeds on the happy path"
-	assert_sequence_has "dock:ensure-running -p myproj-dev -s worker -w /workspaces/myproj --ensure-running" \
-		"[$s] dock.sh --ensure-running receives -p/-s/-w verbatim"
-	assert_sequence_has "dock:secrets-ok -p myproj-dev -s worker -w /workspaces/myproj --secrets-ok" \
-		"[$s] dock.sh --secrets-ok receives -p/-s/-w verbatim"
-	assert_sequence_has "dock:default -p myproj-dev -s worker -w /workspaces/myproj" \
-		"[$s] dock.sh is called once more (no mode flag) to open the interactive shell"
+	assert_rc_zero "[$s] kt-dev-up succeeds on the happy path"
+	assert_sequence_has "dock:ensure-running -p myproj-dev -s worker --ensure-running" \
+		"[$s] dock.sh --ensure-running receives -p/-s verbatim"
+	assert_sequence_has "dock:secrets-ok -p myproj-dev -s worker --secrets-ok" \
+		"[$s] dock.sh --secrets-ok receives -p/-s verbatim"
 
-	echo "[$s] karakuri-dock calls in order: ensure-running -> secrets-ok -> port forwarding -> shell"
+	echo "[$s] kt-dev-up stops after port forwarding"
 	reset_env
+	export FAKE_DOCK_SECRETS_OK_EXIT_CODE=1
 	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
-	run_case karakuri-dock -p myproj
+	run_case kt-dev-up -p myproj
 
 	assert_rc_zero "[$s] the happy path with port forwarding succeeds"
 	assert_sequence_order "dock:ensure-running" "dock:secrets-ok" \
 		"[$s] ensure-running runs before secrets-ok"
-	assert_sequence_order "dock:secrets-ok" "ssh:-G" \
-		"[$s] secrets-ok runs before the port-forward check"
-	assert_sequence_order "ssh:-G" "dock:default" \
-		"[$s] port forwarding runs before the interactive shell is opened"
-	assert_sequence_lacks "dev-inject" \
-		"[$s] dev-inject is not called when --secrets-ok already succeeds"
+	assert_sequence_order "dock:secrets-ok" "dev-inject" \
+		"[$s] dev-inject runs only after secrets-ok is checked"
+	assert_sequence_order "dev-inject" "ssh:-G" \
+		"[$s] the port-forward check runs only after dev-inject finishes"
+	assert_sequence_order "ssh:-G" "ssh:-fN" \
+		"[$s] the forward is started after the check"
+	assert_sequence_lacks "dock:default" \
+		"[$s] kt-dev-up does not open an interactive shell"
 
 	# ここがずれると PORT-FORWARDING.md / example/README.md が案内する ssh
 	# Host と食い違い、`LocalForward` を書いていても「転送を持たないホスト」
@@ -852,7 +853,29 @@ karakuri-broker-command() { printf "/opt/other-broker\n"; }' \
 
 	reset_env
 	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
-	run_case karakuri-dock -p myproj-dev
+	export FAKE_SSH_EXIT_CODE=1
+	run_case kt-dev-up -p myproj
+
+	assert_rc_nonzero "[$s] kt-dev-up fails when port forwarding fails"
+
+	reset_env
+	run_case kt-dev-up -p myproj
+
+	assert_rc_zero "[$s] no LocalForward is not a failure"
+	assert_stderr_has "has no LocalForward" \
+		"[$s] the message names the missing LocalForward"
+	assert_stderr_has "skipping port forwarding" \
+		"[$s] the message says port forwarding was skipped"
+	assert_sequence_lacks "ssh:-fN" \
+		"[$s] 'ssh -fN' is never invoked for a host with no LocalForward"
+	assert_sequence_lacks "dev-inject" \
+		"[$s] --secrets-ok succeeding means dev-inject is never called"
+	assert_sequence_lacks "dock:default" \
+		"[$s] skipping port forwarding does not open an interactive shell either"
+
+	reset_env
+	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
+	run_case kt-dev-up -p myproj-dev
 
 	assert_rc_zero "[$s] the happy path succeeds when -p already carries the compose '-dev' suffix"
 	if has_line "$FAKE_SSH_G_LOG" "-G myproj-dev"; then
@@ -866,21 +889,21 @@ karakuri-broker-command() { printf "/opt/other-broker\n"; }' \
 		ng "[$s] 'ssh -fN' targets 'myproj-dev', matching the -p value exactly (log: $(cat "$FAKE_SSH_LOG" 2>/dev/null))"
 	fi
 
-	echo "[$s] karakuri-dock -H uses the given name verbatim"
+	echo "[$s] kt-dev-up -H uses the given name verbatim"
 	reset_env
 	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
-	run_case karakuri-dock -p myproj-dev -H otherhost
+	run_case kt-dev-up -p myproj-dev -H otherhost
 
 	assert_rc_zero "[$s] the happy path succeeds with -H set"
 	if has_line "$FAKE_SSH_G_LOG" "-G otherhost"; then
-		ok "[$s] karakuri-dock -H uses the given name verbatim (ssh -G)"
+		ok "[$s] kt-dev-up -H uses the given name verbatim (ssh -G)"
 	else
-		ng "[$s] karakuri-dock -H uses the given name verbatim (ssh -G) (log: $(cat "$FAKE_SSH_G_LOG" 2>/dev/null))"
+		ng "[$s] kt-dev-up -H uses the given name verbatim (ssh -G) (log: $(cat "$FAKE_SSH_G_LOG" 2>/dev/null))"
 	fi
 	if has_line "$FAKE_SSH_LOG" "-fN otherhost"; then
-		ok "[$s] karakuri-dock -H uses the given name verbatim (karakuri-port-forward)"
+		ok "[$s] kt-dev-up -H uses the given name verbatim (kt-port-forward)"
 	else
-		ng "[$s] karakuri-dock -H uses the given name verbatim (karakuri-port-forward) (log: $(cat "$FAKE_SSH_LOG" 2>/dev/null))"
+		ng "[$s] kt-dev-up -H uses the given name verbatim (kt-port-forward) (log: $(cat "$FAKE_SSH_LOG" 2>/dev/null))"
 	fi
 	if has_line "$FAKE_SSH_G_LOG" "-G myproj-dev"; then
 		ng "[$s] the -p value is not used as the ssh host when -H is set"
@@ -888,130 +911,118 @@ karakuri-broker-command() { printf "/opt/other-broker\n"; }' \
 		ok "[$s] the -p value is not used as the ssh host when -H is set"
 	fi
 
-	echo "[$s] karakuri-dock -H without a value fails"
+	echo "[$s] kt-dev-up -H without a value fails"
 	reset_env
-	run_case karakuri-dock -p myproj -H
+	run_case kt-dev-up -p myproj -H
 	assert_rc_nonzero "[$s] -H without a value fails"
 	assert_stderr_has "-H requires a value" "[$s] the error names -H"
 
-	echo "[$s] karakuri-dock injects only when --secrets-ok fails, using -p verbatim (no <project>-dev assembly)"
+	echo "[$s] kt-dev-up injects using -p verbatim (no <project>-dev assembly)"
 	reset_env
 	export FAKE_DOCK_SECRETS_OK_EXIT_CODE=1
-	run_case karakuri-dock up -p myproj-dev
+	run_case kt-dev-up -p myproj-dev
 
-	assert_rc_zero "[$s] 'up' succeeds after injecting"
-	assert_sequence_has "dev-inject" "[$s] dev-inject runs when --secrets-ok fails"
-	assert_sequence_order "dock:secrets-ok" "dev-inject" \
-		"[$s] dev-inject runs only after secrets-ok is checked"
-	assert_sequence_order "dev-inject" "ssh:-G" \
-		"[$s] the port-forward check runs only after dev-inject finishes"
+	assert_rc_zero "[$s] kt-dev-up succeeds after injecting"
 	assert_env_has "DEV_COMPOSE_PROJECT=myproj-dev" \
 		"[$s] DEV_COMPOSE_PROJECT is the -p value verbatim, not '<value>-dev'"
 	assert_env_has "BROKER_BW_ITEM=env/myproj-dev/shared/dev,env/_common/dev,env/myproj-dev/dev" \
 		"[$s] the broker item names are built from the -p value, not a bare project name"
-	assert_sequence_lacks "dock:default" \
-		"[$s] 'up' stops before opening the interactive shell"
 
-	reset_env
-	run_case karakuri-dock up -p myproj
-
-	assert_rc_zero "[$s] 'up' succeeds without injecting when secrets are already ok"
-	assert_sequence_lacks "dev-inject" \
-		"[$s] --secrets-ok succeeding means dev-inject is never called"
-
-	echo "[$s] karakuri-dock -b sets the broker item key independently of -p"
+	echo "[$s] kt-dev-up -b sets the broker item key independently of -p"
 	reset_env
 	export FAKE_DOCK_SECRETS_OK_EXIT_CODE=1
-	run_case karakuri-dock up -p myproj-dev -b myproj
+	run_case kt-dev-up -p myproj-dev -b myproj
 
-	assert_rc_zero "[$s] 'up' succeeds after injecting with -b set"
+	assert_rc_zero "[$s] kt-dev-up succeeds after injecting with -b set"
 	assert_env_has "DEV_COMPOSE_PROJECT=myproj-dev" \
 		"[$s] DEV_COMPOSE_PROJECT stays the -p value when -b is set"
 	assert_env_has "BROKER_BW_ITEM=env/myproj/shared/dev,env/_common/dev,env/myproj/dev" \
 		"[$s] the broker item names are built from -b, not -p"
 	assert_sequence_lacks "-b myproj" "[$s] -b never reaches dock.sh"
 
-	echo "[$s] karakuri-dock passes -s through to dev-inject as DEV_SERVICE"
+	echo "[$s] kt-dev-up passes -s through to dev-inject as DEV_SERVICE"
 	reset_env
 	export FAKE_DOCK_SECRETS_OK_EXIT_CODE=1
-	run_case karakuri-dock up -p myproj-dev -s worker
+	run_case kt-dev-up -p myproj-dev -s worker
 
-	assert_rc_zero "[$s] 'up' succeeds after injecting with -s set"
-	assert_env_has "DEV_SERVICE=worker" "[$s] karakuri-dock passes -s through to dev-inject"
+	assert_rc_zero "[$s] kt-dev-up succeeds after injecting with -s set"
+	assert_env_has "DEV_SERVICE=worker" "[$s] kt-dev-up passes -s through to dev-inject"
 
-	echo "[$s] karakuri-dock passes the broker key to a redefined karakuri-broker-env"
+	echo "[$s] kt-dev-up passes the broker key to a redefined kt-broker-env"
 	reset_env
 	export FAKE_DOCK_SECRETS_OK_EXIT_CODE=1
 	# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
-	run_case_redefined 'karakuri-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
-karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
-		karakuri-dock up -p myproj-dev -b myproj
-	assert_rc_zero "[$s] karakuri-dock succeeds with a redefined karakuri-broker-env"
+	run_case_redefined 'kt-broker-env() { printf "OTHER_BROKER_REF=%s/%s\n" "$1" "$2"; }
+kt-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
+		kt-dev-up -p myproj-dev -b myproj
+	assert_rc_zero "[$s] kt-dev-up succeeds with a redefined kt-broker-env"
 
 	assert_env_has "OTHER_BROKER_REF=dev/myproj" \
-		"[$s] the redefined karakuri-broker-env receives -b, not the -p value"
+		"[$s] the redefined kt-broker-env receives -b, not the -p value"
 	assert_env_has "DEV_BROKER=/opt/other-broker-myproj" \
-		"[$s] the redefined karakuri-broker-command receives -b, not the -p value"
+		"[$s] the redefined kt-broker-command receives -b, not the -p value"
 
-	echo "[$s] karakuri-dock skips port forwarding, and says so, for a host with no LocalForward"
+	echo "[$s] kt-dev-up argument errors print usage and stop before touching dock.sh"
 	reset_env
-	run_case karakuri-dock -p myproj
+	run_case kt-dev-up
 
-	assert_rc_zero "[$s] no LocalForward is not a failure"
-	assert_stderr_has "has no LocalForward" \
-		"[$s] the message names the missing LocalForward"
-	assert_stderr_has "skipping port forwarding" \
-		"[$s] the message says port forwarding was skipped"
-	assert_sequence_lacks "ssh:-fN" \
-		"[$s] 'ssh -fN' is never invoked for a host with no LocalForward"
-	assert_sequence_has "dock:default" \
-		"[$s] skipping port forwarding still opens the interactive shell"
-
-	echo "[$s] a port forwarding failure is fatal under 'up' and just a warning otherwise"
-	reset_env
-	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
-	export FAKE_SSH_EXIT_CODE=1
-	run_case karakuri-dock up -p myproj
-
-	assert_rc_nonzero "[$s] 'up' fails when port forwarding fails"
-
-	reset_env
-	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
-	export FAKE_SSH_EXIT_CODE=1
-	run_case karakuri-dock -p myproj
-
-	assert_rc_zero "[$s] without 'up', a port forwarding failure is only a warning"
-	assert_stderr_has "port forwarding to" "[$s] the warning names port forwarding as what failed"
-	assert_sequence_has "dock:default" \
-		"[$s] the interactive shell still opens after a port forwarding failure without 'up'"
-
-	echo "[$s] karakuri-dock argument errors print usage and stop before touching dock.sh"
-	reset_env
-	run_case karakuri-dock
-
-	assert_rc_nonzero "[$s] karakuri-dock with no arguments fails"
-	assert_stderr_has "Usage:" "[$s] karakuri-dock with no arguments prints usage"
+	assert_rc_nonzero "[$s] kt-dev-up with no arguments fails"
+	assert_stderr_has "Usage:" "[$s] kt-dev-up with no arguments prints usage"
 	assert_not_invoked "$FAKE_SEQUENCE_LOG" "[$s] dock.sh is never invoked without -p"
 
 	reset_env
-	run_case karakuri-dock -p
+	run_case kt-dev-up -p
 	assert_rc_nonzero "[$s] -p without a value fails"
 	assert_stderr_has "-p requires a value" "[$s] the error names -p"
 
 	reset_env
-	run_case karakuri-dock -p myproj -b
+	run_case kt-dev-up -p myproj -b
 	assert_rc_nonzero "[$s] -b without a value fails"
 	assert_stderr_has "-b requires a value" "[$s] the error names -b"
 
 	reset_env
-	run_case karakuri-dock -p myproj --bogus
+	run_case kt-dev-up -p myproj --bogus
 	assert_rc_nonzero "[$s] an unknown argument fails"
 	assert_stderr_has "Usage:" "[$s] an unknown argument prints usage"
+
+	# --- kt-dev-shell ---------------------------------------------------------------
+	echo "[$s] kt-dev-shell opens a shell on a running, injected container"
+	reset_env
+	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
+	run_case kt-dev-shell -p myproj-dev -s worker -w /workspaces/myproj
+
+	assert_rc_zero "[$s] kt-dev-shell succeeds on the happy path"
+	assert_sequence_has "dock:secrets-ok -p myproj-dev -s worker -w /workspaces/myproj --secrets-ok" \
+		"[$s] kt-dev-shell checks the container with -p/-s/-w verbatim"
+	assert_sequence_order "dock:secrets-ok" "dock:default -p myproj-dev -s worker -w /workspaces/myproj" \
+		"[$s] the interactive shell is opened after the check"
+	assert_sequence_lacks "ssh:" "[$s] kt-dev-shell does not touch port forwarding"
+
+	echo "[$s] kt-dev-shell does not start or inject"
+	reset_env
+	export FAKE_DOCK_SECRETS_OK_EXIT_CODE=1
+	run_case kt-dev-shell -p myproj
+
+	assert_rc_nonzero "[$s] kt-dev-shell fails on a stopped or uninjected container"
+	assert_stderr_has "kt-dev-up -p myproj" "[$s] the error points to kt-dev-up"
+	assert_sequence_lacks "dock:ensure-running" "[$s] kt-dev-shell does not start the container"
+	assert_sequence_lacks "dev-inject" "[$s] kt-dev-shell does not inject"
+	assert_sequence_lacks "dock:default" "[$s] no interactive shell is opened"
+
+	echo "[$s] kt-dev-shell argument errors stop before touching dock.sh"
+	local bad
+	for bad in "" "-p" "-p acme/app" "-p myproj -b myproj" "-p myproj up"; do
+		reset_env
+		# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
+		run_case eval "kt-dev-shell $bad"
+		assert_rc_nonzero "[$s] 'kt-dev-shell $bad' fails"
+		assert_not_invoked "$FAKE_SEQUENCE_LOG" "[$s] 'kt-dev-shell $bad' never invokes dock.sh"
+	done
 
 	# -p の '/' 検査は、secret が注入済みで --secrets-ok が素通りする経路
 	# （_karakuri_dev_inject を経由しない）でも掛かることを固定する。
 	reset_env
-	run_case karakuri-dock -p acme/app
+	run_case kt-dev-up -p acme/app
 	assert_rc_nonzero "[$s] -p containing '/' fails even when secrets are already ok"
 	assert_not_invoked "$FAKE_SEQUENCE_LOG" "[$s] dock.sh is never invoked for a malformed -p value"
 
@@ -1020,19 +1031,19 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	# 無いファイルも見つけてくる）ので、ファイルごと退避する。これで
 	# KARAKURI_TOOL_DIR 側と PATH 側の両方から同時に外れる。
 	reset_env
-	run_case_without_script dock.sh karakuri-dock -p myproj
+	run_case_without_script dock.sh kt-dev-up -p myproj
 
-	assert_rc_nonzero "[$s] karakuri-dock fails when dock.sh cannot be found"
+	assert_rc_nonzero "[$s] kt-dev-up fails when dock.sh cannot be found"
 	assert_stderr_has "cannot find 'dock.sh'" "[$s] the error names dock.sh as the missing script"
 
 	# 置いてあるが実行ビットが落ちている場合。ファイル自体は探索で見つかるので、
 	# 置き場所ではなく mode を名指しする分岐に入る必要がある。
 	reset_env
 	chmod -x "$FAKE_BIN_DIR/host-run.sh"
-	run_case karakuri-run -b acme -- echo hi
+	run_case kt-run -b acme -- echo hi
 	chmod +x "$FAKE_BIN_DIR/host-run.sh"
 
-	assert_rc_nonzero "[$s] karakuri-run fails when host-run.sh is present but not executable"
+	assert_rc_nonzero "[$s] kt-run fails when host-run.sh is present but not executable"
 	assert_stderr_has "host-run.sh" "[$s] the error names host-run.sh"
 	assert_stderr_has "not executable" \
 		"[$s] the error says the file is not executable"
@@ -1047,7 +1058,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	# あることと、余計な環境変数を足していないことだけ。
 	echo "[$s] loopback passes its arguments straight through"
 	reset_env
-	run_case karakuri-loopback add 127.0.1.1 foo.test
+	run_case kt-loopback add 127.0.1.1 foo.test
 
 	assert_rc_zero "[$s] loopback succeeds"
 	assert_argv_has "add" "[$s] loopback-setup.sh receives the subcommand"
@@ -1067,7 +1078,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	# 引数 0 個でも止めずに渡す。usage を出すのはスクリプト側で、同じ規則を
 	# 関数にも持たせると片方だけが古くなる。
 	reset_env
-	run_case karakuri-loopback
+	run_case kt-loopback
 
 	assert_rc_zero "[$s] loopback with no arguments still reaches the script"
 	if [ -n "$(cat "$FAKE_ARGV_FILE" 2>/dev/null)" ]; then
@@ -1076,9 +1087,9 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 		ok "[$s] loopback-setup.sh is called without arguments, leaving usage to the script"
 	fi
 
-	# ファイルごと退避する理由は、上の karakuri-dock の dock.sh 欠落の検査の直上。
+	# ファイルごと退避する理由は、上の kt-dev-up の dock.sh 欠落の検査の直上。
 	reset_env
-	run_case_without_script loopback-setup.sh karakuri-loopback list
+	run_case_without_script loopback-setup.sh kt-loopback list
 
 	assert_rc_nonzero "[$s] loopback fails when loopback-setup.sh cannot be found"
 	assert_stderr_has "cannot find 'loopback-setup.sh'" "[$s] the error names loopback-setup.sh as the missing script"
@@ -1087,7 +1098,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	# --- prod-shell: コンテナ特定を推測でやらない -------------------------------------
 	echo "[$s] prod-shell refuses to guess which container to enter"
 	reset_env
-	run_case karakuri-prod-shell app
+	run_case kt-prod-shell app
 
 	assert_rc_zero "[$s] prod-shell succeeds when exactly one container matches"
 	if has_line "$FAKE_PS_ARGV_FILE" "label=com.docker.compose.project=prod-app"; then
@@ -1107,7 +1118,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 			ng "[$s] docker exec argv is missing '$expected'"
 		fi
 	done
-	# 理由は karakuri-prod-shell の MSYS_NO_PATHCONV の直上。
+	# 理由は kt-prod-shell の MSYS_NO_PATHCONV の直上。
 	if [ -f "$FAKE_EXEC_ENV_FILE" ] && [ "$(cat "$FAKE_EXEC_ENV_FILE")" = "MSYS_NO_PATHCONV=1" ]; then
 		ok "[$s] docker exec receives MSYS_NO_PATHCONV=1"
 	else
@@ -1116,7 +1127,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 
 	reset_env
 	export FAKE_PS_STDOUT=""
-	run_case karakuri-prod-shell app
+	run_case kt-prod-shell app
 
 	assert_rc_nonzero "[$s] prod-shell fails when no container matches"
 	assert_stderr_has "not up" "[$s] the error says the base is not up"
@@ -1125,29 +1136,29 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	reset_env
 	FAKE_PS_STDOUT="$(printf 'cid-one\ncid-two')"
 	export FAKE_PS_STDOUT
-	run_case karakuri-prod-shell app
+	run_case kt-prod-shell app
 
 	assert_rc_nonzero "[$s] prod-shell fails when more than one container matches"
 	assert_stderr_has "multiple containers" "[$s] the error identifies the ambiguity"
 	assert_not_invoked "$FAKE_EXEC_ARGV_FILE" "[$s] docker exec is not invoked when the target is ambiguous"
 
 	reset_env
-	run_case karakuri-prod-shell acme/app
+	run_case kt-prod-shell acme/app
 	assert_rc_nonzero "[$s] prod-shell rejects a repo name containing '/'"
 
 	# 別の端末から prod-shell だけを叩くとき、土台を起動した端末で渡した
-	# GIT_REPO / GIT_REF はそこには無い。理由は karakuri-prod-shell の直上。
+	# GIT_REPO / GIT_REF はそこには無い。理由は kt-prod-shell の直上。
 	echo "[$s] prod-shell does not need GIT_REPO/GIT_REF, unlike the compose-based lookup it replaced"
 	reset_env
 	unset GIT_REPO GIT_REF
-	run_case karakuri-prod-shell app
+	run_case kt-prod-shell app
 	assert_rc_zero "[$s] prod-shell succeeds with GIT_REPO/GIT_REF unset"
 
 	# --- KARAKURI_PROD_COMPOSE の欠落 ------------------------------------------------
 	echo "[$s] KARAKURI_PROD_COMPOSE is required by the prod functions that actually run compose"
 	reset_env
 	unset KARAKURI_PROD_COMPOSE
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy
 
 	assert_rc_nonzero "[$s] prod-run fails without KARAKURI_PROD_COMPOSE"
 	assert_stderr_has "KARAKURI_PROD_COMPOSE" "[$s] the error names KARAKURI_PROD_COMPOSE"
@@ -1155,20 +1166,20 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 
 	reset_env
 	unset KARAKURI_PROD_COMPOSE
-	run_case karakuri-prod-shell app
+	run_case kt-prod-shell app
 	assert_rc_zero "[$s] prod-shell succeeds without KARAKURI_PROD_COMPOSE"
 
 	# --- 引数の個数 ------------------------------------------------------------------
 	echo "[$s] usage is printed when the argument count is wrong"
 	reset_env
-	run_case karakuri-prod-run acme/app "$BASE_SHA"
+	run_case kt-prod-run acme/app "$BASE_SHA"
 	assert_rc_nonzero "[$s] prod-run without a task fails"
 	assert_stderr_has "Usage:" "[$s] prod-run without a task prints usage"
 
 	reset_env
-	run_case karakuri-prod-base acme/app
-	assert_rc_nonzero "[$s] prod-base without a sha fails"
-	assert_stderr_has "Usage:" "[$s] prod-base without a sha prints usage"
+	run_case kt-prod-up acme/app
+	assert_rc_nonzero "[$s] prod-up without a sha fails"
+	assert_stderr_has "Usage:" "[$s] prod-up without a sha prints usage"
 
 	# --- プロジェクトごとの compose ファイル -------------------------------------------
 	# compose ファイルはプロジェクトごとに 1 枚持ち、どの dev container にも
@@ -1177,7 +1188,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	reset_env
 	unset KARAKURI_PROD_COMPOSE
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy
 
 	assert_rc_zero "[$s] prod-run succeeds with KARAKURI_PROD_COMPOSE_DIR"
 	assert_env_has "PROD_COMPOSE_FILE=$COMPOSE_DIR_OK/app.yaml" \
@@ -1186,16 +1197,16 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	reset_env
 	unset KARAKURI_PROD_COMPOSE
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
-	run_case karakuri-prod-run acme/legacy "$BASE_SHA" deploy
+	run_case kt-prod-run acme/legacy "$BASE_SHA" deploy
 	assert_env_has "PROD_COMPOSE_FILE=$COMPOSE_DIR_OK/legacy.yml" "[$s] <repo>.yml is used when <repo>.yaml is absent"
 
 	# 両方設定された状態を意図して張り、優先順位を固定する。
 	reset_env
 	export KARAKURI_PROD_COMPOSE="$COMPOSE_PINNED"
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
-	run_case karakuri-prod-base acme/app "$BASE_SHA"
+	run_case kt-prod-up acme/app "$BASE_SHA"
 
-	assert_rc_zero "[$s] prod-base succeeds when both settings are present"
+	assert_rc_zero "[$s] prod-up succeeds when both settings are present"
 	assert_env_has "PROD_COMPOSE_FILE=$COMPOSE_DIR_OK/app.yaml" \
 		"[$s] the directory wins over the single shared file when both are set"
 
@@ -1203,7 +1214,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	reset_env
 	unset KARAKURI_PROD_COMPOSE
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_BOTH"
-	run_case karakuri-prod-run acme/dup "$BASE_SHA" deploy
+	run_case kt-prod-run acme/dup "$BASE_SHA" deploy
 
 	assert_rc_nonzero "[$s] a repository with both .yaml and .yml fails"
 	assert_stderr_has "$COMPOSE_DIR_BOTH/dup.yaml" "[$s] the ambiguity error names the .yaml candidate"
@@ -1213,7 +1224,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	reset_env
 	unset KARAKURI_PROD_COMPOSE
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
-	run_case karakuri-prod-run acme/absent "$BASE_SHA" deploy
+	run_case kt-prod-run acme/absent "$BASE_SHA" deploy
 
 	assert_rc_nonzero "[$s] a repository with no compose file in the directory fails"
 	assert_stderr_has "$COMPOSE_DIR_OK/absent.yaml" "[$s] the error names the .yaml path it looked for"
@@ -1222,32 +1233,32 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 
 	reset_env
 	unset KARAKURI_PROD_COMPOSE
-	run_case karakuri-prod-run acme/app "$BASE_SHA" deploy
+	run_case kt-prod-run acme/app "$BASE_SHA" deploy
 
 	assert_rc_nonzero "[$s] prod-run fails when neither the directory nor the single file is set"
 	assert_stderr_has "KARAKURI_PROD_COMPOSE_DIR" "[$s] the error names KARAKURI_PROD_COMPOSE_DIR as one of the two ways out"
 
 	# --- port forwarding -------------------------------------------------------------
-	echo "[$s] karakuri-port-forward uses the given name verbatim"
+	echo "[$s] kt-port-forward uses the given name verbatim"
 	reset_env
-	run_case karakuri-port-forward otherhost
+	run_case kt-port-forward otherhost
 
 	assert_rc_zero "[$s] pf succeeds"
 	if has_line "$FAKE_SSH_LOG" "-fN otherhost"; then
-		ok "[$s] karakuri-port-forward uses the given name verbatim"
+		ok "[$s] kt-port-forward uses the given name verbatim"
 	else
-		ng "[$s] karakuri-port-forward uses the given name verbatim (log: $(cat "$FAKE_SSH_LOG" 2>/dev/null))"
+		ng "[$s] kt-port-forward uses the given name verbatim (log: $(cat "$FAKE_SSH_LOG" 2>/dev/null))"
 	fi
 	if has_line "$FAKE_SSH_LOG" "-fN devc-otherhost"; then
-		ng "[$s] karakuri-port-forward does not add a devc- prefix to a name that lacks one"
+		ng "[$s] kt-port-forward does not add a devc- prefix to a name that lacks one"
 	else
-		ok "[$s] karakuri-port-forward does not add a devc- prefix to a name that lacks one"
+		ok "[$s] kt-port-forward does not add a devc- prefix to a name that lacks one"
 	fi
 
 	echo "[$s] port forwarding is torn down before it is set up"
 	reset_env
 	: >"$FAKE_HOME/.ssh/cm-devc-app"
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_zero "[$s] pf succeeds"
 	if [ -f "$FAKE_SSH_LOG" ] && [ "$(head -1 "$FAKE_SSH_LOG")" = "-n -O exit devc-app" ]; then
@@ -1261,20 +1272,20 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 		ng "[$s] pf then starts a new forwarding session"
 	fi
 
-	echo "[$s] karakuri-port-forward leaves the control socket alone"
+	echo "[$s] kt-port-forward leaves the control socket alone"
 	reset_env
 	: >"$FAKE_HOME/.ssh/cm-devc-app"
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_zero "[$s] pf succeeds"
 	if [ -e "$FAKE_HOME/.ssh/cm-devc-app" ]; then
-		ok "[$s] karakuri-port-forward leaves the control socket alone"
+		ok "[$s] kt-port-forward leaves the control socket alone"
 	else
-		ng "[$s] karakuri-port-forward leaves the control socket alone"
+		ng "[$s] kt-port-forward leaves the control socket alone"
 	fi
 
 	# --- 転送エラーをログへ逃がす --------------------------------------------------
-	# 理由は karakuri-port-forward の `ssh -fN` の直上。
+	# 理由は kt-port-forward の `ssh -fN` の直上。
 	echo "[$s] pf keeps the ssh -fN stderr in a per-host log file"
 	local pf_log
 	pf_log="$FAKE_STATE_HOME/karakuri/port-forward-devc-app.log"
@@ -1282,7 +1293,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	# 成功側でも ssh に stderr を吐かせて、端末が黙ることを見る。
 	reset_env
 	export FAKE_SSH_STDERR="connect_to localhost port 4301: failed."
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_zero "[$s] pf succeeds when ssh -fN succeeds"
 	assert_stdout_is "" "[$s] a successful pf prints nothing on stdout"
@@ -1300,7 +1311,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	reset_env
 	export FAKE_SSH_EXIT_CODE=1
 	export FAKE_SSH_STDERR="connect_to localhost port 4301: failed."
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_nonzero "[$s] pf fails when ssh -fN fails"
 	if has_line "$pf_log" "$FAKE_SSH_STDERR"; then
@@ -1310,12 +1321,12 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	fi
 	assert_stderr_has "connect_to localhost port 4301: failed." \
 		"[$s] the tail of the log is shown to the caller on failure"
-	assert_stderr_has "karakuri-port-forward: 'ssh -fN devc-app' failed." \
+	assert_stderr_has "kt-port-forward: 'ssh -fN devc-app' failed." \
 		"[$s] the general error message is printed after the log tail"
 
 	# 上書きだと失敗の経緯（どのポートが何回失敗したか）が消える。reset_env は
 	# FAKE_HOME ごと作り直すので、ここでは意図的に挟まない。
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 	if [ "$(grep -cF -- "$FAKE_SSH_STDERR" "$pf_log" 2>/dev/null)" = "2" ]; then
 		ok "[$s] a second failure is appended to the log, not written over it"
 	else
@@ -1326,7 +1337,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	unset XDG_STATE_HOME
 	export FAKE_SSH_EXIT_CODE=1
 	export FAKE_SSH_STDERR="bind: Can't assign requested address"
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	if has_line "$FAKE_HOME/.local/state/karakuri/port-forward-devc-app.log" "$FAKE_SSH_STDERR"; then
 		ok "[$s] the log falls back to \$HOME/.local/state when XDG_STATE_HOME is unset"
@@ -1341,7 +1352,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	# open）まで含めて見る。
 	echo "[$s] pf checks the loopback aliases before it tears anything down"
 	reset_env
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_zero "[$s] pf succeeds on a non-Darwin host"
 	assert_not_invoked "$FAKE_SSH_G_LOG" "[$s] the loopback check does not even run 'ssh -G' outside Darwin"
@@ -1355,7 +1366,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	export FAKE_UNAME_S=Darwin
 	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
 	export FAKE_IFCONFIG_STDOUT="$LO0_WITH_ALIAS"
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_zero "[$s] pf succeeds on Darwin when the alias is on lo0"
 	if has_line "$FAKE_SSH_LOG" "-fN devc-app"; then
@@ -1369,11 +1380,11 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	export FAKE_UNAME_S=Darwin
 	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
 	export FAKE_IFCONFIG_STDOUT="$LO0_BARE"
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_nonzero "[$s] pf fails on Darwin when the bind address is missing from lo0"
 	assert_stderr_has "127.0.1.1" "[$s] the error names the address that is missing"
-	assert_stderr_has "karakuri-loopback add 127.0.1.1" "[$s] the error says how to add it"
+	assert_stderr_has "kt-loopback add 127.0.1.1" "[$s] the error says how to add it"
 	# FAKE_SSH_LOG は -G を含まない（フェイク ssh の節）ので、これが -fN と
 	# -O exit の両方が走っていないことを同時に押さえる。
 	assert_not_invoked "$FAKE_SSH_LOG" "[$s] neither 'ssh -fN' nor 'ssh -O exit' runs when the check fails"
@@ -1387,7 +1398,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	export FAKE_UNAME_S=Darwin
 	export FAKE_SSH_G_STDOUT="localforward [127.0.1.1]:4519 [localhost]:4519"
 	export FAKE_IFCONFIG_STDOUT="$LO0_NEAR_MISS"
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_nonzero "[$s] an address that is only a prefix of one on lo0 counts as missing"
 	assert_stderr_has "127.0.1.1 is not on lo0" "[$s] the near-miss error still names the address that is missing"
@@ -1398,7 +1409,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	export FAKE_UNAME_S=Darwin
 	export FAKE_SSH_G_EXIT_CODE=1
 	export FAKE_IFCONFIG_STDOUT="$LO0_BARE"
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_zero "[$s] a failing 'ssh -G' lets the forward through"
 	if [ -z "$CASE_STDERR" ]; then
@@ -1412,7 +1423,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	FAKE_SSH_G_STDOUT="$(printf 'user someone\nport 22')"
 	export FAKE_SSH_G_STDOUT
 	export FAKE_IFCONFIG_STDOUT="$LO0_BARE"
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_zero "[$s] a config with no localforward lets the forward through"
 	if has_line "$FAKE_SSH_LOG" "-fN devc-app"; then
@@ -1429,7 +1440,7 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	FAKE_SSH_G_STDOUT="$(printf 'localforward localhost:4519 localhost:4519\nlocalforward [::1]:4520 localhost:4520')"
 	export FAKE_SSH_G_STDOUT
 	export FAKE_IFCONFIG_STDOUT="$LO0_BARE"
-	run_case karakuri-port-forward devc-app
+	run_case kt-port-forward devc-app
 
 	assert_rc_zero "[$s] a bind address that is not 127.x is not checked against lo0"
 	if [ -z "$CASE_STDERR" ]; then
@@ -1438,67 +1449,67 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 		ng "[$s] neither 'localhost' nor an IPv6 bind address is reported as missing (stderr: $CASE_STDERR)"
 	fi
 
-	# --- karakuri-help ---------------------------------------------------------------
-	echo "[$s] karakuri-help lists functions and env vars, and reflects current values"
+	# --- kt-help ---------------------------------------------------------------
+	echo "[$s] kt-help lists functions and env vars, and reflects current values"
 	reset_env
 	export KARAKURI_ORG=acme
 	export KARAKURI_BW_BIN=/opt/bw
-	run_case karakuri-help
+	run_case kt-help
 
-	assert_rc_zero "[$s] karakuri-help succeeds"
-	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] karakuri-help does not call prod-run.sh / dev-inject.sh / broker"
+	assert_rc_zero "[$s] kt-help succeeds"
+	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] kt-help does not call prod-run.sh / dev-inject.sh / broker"
 
-	for fn in karakuri-port-forward karakuri-loopback \
-		karakuri-dock karakuri-run karakuri-prod-run \
-		karakuri-prod-base karakuri-prod-shell karakuri-help; do
-		assert_stdout_has "$fn" "[$s] karakuri-help output mentions $fn"
+	for fn in kt-port-forward kt-loopback \
+		kt-dev-up kt-dev-shell kt-run kt-prod-run \
+		kt-prod-up kt-prod-shell kt-help; do
+		assert_stdout_has "$fn" "[$s] kt-help output mentions $fn"
 	done
 
-	assert_stdout_has "KARAKURI_ORG" "[$s] karakuri-help lists KARAKURI_ORG"
-	assert_stdout_has "acme" "[$s] karakuri-help shows the current value of KARAKURI_ORG"
-	assert_stdout_has "/opt/bw" "[$s] karakuri-help shows the current value of KARAKURI_BW_BIN"
+	assert_stdout_has "KARAKURI_ORG" "[$s] kt-help lists KARAKURI_ORG"
+	assert_stdout_has "acme" "[$s] kt-help shows the current value of KARAKURI_ORG"
+	assert_stdout_has "/opt/bw" "[$s] kt-help shows the current value of KARAKURI_BW_BIN"
 
 	# KARAKURI_PROD_INSTALL / KARAKURI_PROD_RUN は reset_env が unset している。
 	assert_stdout_has "KARAKURI_PROD_INSTALL (任意): (unset" \
-		"[$s] karakuri-help marks unset KARAKURI_PROD_INSTALL as unset, not just its default"
+		"[$s] kt-help marks unset KARAKURI_PROD_INSTALL as unset, not just its default"
 	assert_stdout_has "KARAKURI_PROD_RUN (任意): (unset" \
-		"[$s] karakuri-help marks unset KARAKURI_PROD_RUN as unset, not just its default"
+		"[$s] kt-help marks unset KARAKURI_PROD_RUN as unset, not just its default"
 
 	assert_stdout_lacks "BROKER_BW_ITEM" \
-		"[$s] karakuri-help never prints BROKER_BW_ITEM (that is the broker's business, not this function's)"
+		"[$s] kt-help never prints BROKER_BW_ITEM (that is the broker's business, not this function's)"
 
 	reset_env
 	export KARAKURI_PROD_INSTALL=""
 	export KARAKURI_PROD_RUN="npm run"
-	run_case karakuri-help
+	run_case kt-help
 
 	assert_stdout_has "KARAKURI_PROD_INSTALL (任意): (empty" \
-		"[$s] karakuri-help distinguishes an empty KARAKURI_PROD_INSTALL from unset"
+		"[$s] kt-help distinguishes an empty KARAKURI_PROD_INSTALL from unset"
 	assert_stdout_has "KARAKURI_PROD_RUN (任意): npm run" \
-		"[$s] karakuri-help shows a multi-word KARAKURI_PROD_RUN as set"
+		"[$s] kt-help shows a multi-word KARAKURI_PROD_RUN as set"
 
 	reset_env
 	export KARAKURI_PROD_COMPOSE_DIR="$COMPOSE_DIR_OK"
-	run_case karakuri-help
+	run_case kt-help
 
-	assert_stdout_has "KARAKURI_PROD_COMPOSE_DIR" "[$s] karakuri-help lists KARAKURI_PROD_COMPOSE_DIR"
-	assert_stdout_has "$COMPOSE_DIR_OK" "[$s] karakuri-help shows the current value of KARAKURI_PROD_COMPOSE_DIR"
-	assert_stdout_has "$COMPOSE_PINNED" "[$s] karakuri-help still shows KARAKURI_PROD_COMPOSE alongside it"
+	assert_stdout_has "KARAKURI_PROD_COMPOSE_DIR" "[$s] kt-help lists KARAKURI_PROD_COMPOSE_DIR"
+	assert_stdout_has "$COMPOSE_DIR_OK" "[$s] kt-help shows the current value of KARAKURI_PROD_COMPOSE_DIR"
+	assert_stdout_has "$COMPOSE_PINNED" "[$s] kt-help still shows KARAKURI_PROD_COMPOSE alongside it"
 
 	reset_env
 	unset KARAKURI_PROD_COMPOSE
-	run_case karakuri-help
+	run_case kt-help
 
-	assert_stdout_has "KARAKURI_PROD_COMPOSE_DIR" "[$s] karakuri-help lists KARAKURI_PROD_COMPOSE_DIR even when it is unset"
-	assert_stdout_has "(unset)" "[$s] karakuri-help marks the unset compose settings as unset"
+	assert_stdout_has "KARAKURI_PROD_COMPOSE_DIR" "[$s] kt-help lists KARAKURI_PROD_COMPOSE_DIR even when it is unset"
+	assert_stdout_has "(unset)" "[$s] kt-help marks the unset compose settings as unset"
 
 	# --- 関数が全部定義されていること --------------------------------------------------
 	echo "[$s] every documented function is defined"
 	reset_env
-	for fn in karakuri-port-forward karakuri-loopback \
-		karakuri-dock karakuri-run karakuri-prod-run \
-		karakuri-prod-base karakuri-prod-shell \
-		karakuri-broker-command karakuri-broker-env karakuri-help; do
+	for fn in kt-port-forward kt-loopback \
+		kt-dev-up kt-dev-shell kt-run kt-prod-run \
+		kt-prod-up kt-prod-shell \
+		kt-broker-command kt-broker-env kt-help; do
 		# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
 		if PATH="$FAKE_BIN_DIR:$PATH" HOME="$FAKE_HOME" \
 			"$SHELL_UNDER_TEST" -c '. "$KARAKURI_SH" || exit 90; command -v "$1" >/dev/null' \
@@ -1507,6 +1518,58 @@ karakuri-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 		else
 			ng "[$s] $fn is not defined"
 		fi
+	done
+
+	echo "[$s] old names point to the new names and fail"
+	local pair old new
+	for pair in \
+		"karakuri-dock kt-dev-up" \
+		"karakuri-dock kt-dev-shell" \
+		"karakuri-prod-base kt-prod-up" \
+		"karakuri-prod-run kt-prod-run" \
+		"karakuri-prod-shell kt-prod-shell" \
+		"karakuri-run kt-run" \
+		"karakuri-port-forward kt-port-forward" \
+		"karakuri-loopback kt-loopback" \
+		"karakuri-help kt-help"; do
+		old="${pair% *}"
+		new="${pair#* }"
+		reset_env
+		run_case "$old" -p myproj
+		assert_rc_nonzero "[$s] $old fails"
+		assert_stderr_has "'$new'" "[$s] $old names $new on stderr"
+		assert_stdout_is "" "[$s] $old prints nothing on stdout"
+		assert_not_invoked "$FAKE_ARGV_FILE" "[$s] $old does not invoke a helper script"
+		assert_not_invoked "$FAKE_PS_ARGV_FILE" "[$s] $old does not query docker"
+		assert_not_invoked "$FAKE_SSH_LOG" "[$s] $old does not run ssh"
+	done
+
+	echo "[$s] an old broker override is refused, not ignored"
+	local name
+	for name in command env; do
+		reset_env
+		run_case_redefined "karakuri-broker-$name() { :; }" kt-run -b acme -- echo hi
+		assert_rc_nonzero "[$s] kt-run refuses an old karakuri-broker-$name"
+		assert_stderr_has "kt-broker-$name" "[$s] kt-run names kt-broker-$name"
+		assert_not_invoked "$FAKE_ARGV_FILE" "[$s] kt-run does not start host-run.sh with an old karakuri-broker-$name"
+
+		reset_env
+		run_case_redefined "karakuri-broker-$name() { :; }" kt-prod-run acme/app "$BASE_SHA" deploy
+		assert_rc_nonzero "[$s] kt-prod-run refuses an old karakuri-broker-$name"
+		assert_stderr_has "kt-broker-$name" "[$s] kt-prod-run names kt-broker-$name"
+		assert_not_invoked "$FAKE_ARGV_FILE" "[$s] kt-prod-run does not start prod-run.sh with an old karakuri-broker-$name"
+
+		reset_env
+		run_case_redefined "karakuri-broker-$name() { :; }" kt-prod-up acme/app "$BASE_SHA"
+		assert_rc_nonzero "[$s] kt-prod-up refuses an old karakuri-broker-$name"
+		assert_not_invoked "$FAKE_ARGV_FILE" "[$s] kt-prod-up does not start prod-run.sh with an old karakuri-broker-$name"
+
+		reset_env
+		export FAKE_DOCK_SECRETS_OK_EXIT_CODE=1
+		run_case_redefined "karakuri-broker-$name() { :; }" kt-dev-up -p myproj
+		assert_rc_nonzero "[$s] kt-dev-up refuses an old karakuri-broker-$name"
+		assert_stderr_has "kt-broker-$name" "[$s] kt-dev-up names kt-broker-$name"
+		assert_sequence_lacks "dev-inject" "[$s] kt-dev-up does not inject with an old karakuri-broker-$name"
 	done
 
 	echo "[$s] the old pf / clean-pf names are gone"

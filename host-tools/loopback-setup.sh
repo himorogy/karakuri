@@ -43,7 +43,7 @@ CONF_BAK="${CONF}.bak"
 # 判定は Darwin かどうかの二値で、非 Darwin を Windows とみなしている。Linux では
 # この前提が成り立たない（host-tools/README.md「初回インストール」の既知の制限）。
 if [ "$(uname -s)" != "Darwin" ]; then
-	printf 'karakuri-loopback: macOS only, doing nothing. lo0 aliasing and the managed /etc/hosts block work around macOS requiring an explicit alias for any loopback address other than 127.0.0.1; Windows binds 127.0.0.0/8 already, and its Git Bash /etc/hosts is not consulted by Windows name resolution. No changes were made.\n' >&2
+	printf 'kt-loopback: macOS only, doing nothing. lo0 aliasing and the managed /etc/hosts block work around macOS requiring an explicit alias for any loopback address other than 127.0.0.1; Windows binds 127.0.0.0/8 already, and its Git Bash /etc/hosts is not consulted by Windows name resolution. No changes were made.\n' >&2
 	exit 0
 fi
 
@@ -60,10 +60,10 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_DIR="${SELF_DIR}/loopback"
 
 # --- 出力ヘルパー -------------------------------------------------------------
-# 名乗りは karakuri-loopback で揃える。利用者が打つのは karakuri.sh の
-# 関数名（karakuri-loopback）であって、ファイル名ではないため。
+# 名乗りは kt-loopback で揃える。利用者が打つのは karakuri.sh の
+# 関数名（kt-loopback）であって、ファイル名ではないため。
 _err() {
-	printf 'karakuri-loopback: %s\n' "$1" >&2
+	printf 'kt-loopback: %s\n' "$1" >&2
 }
 
 _die() {
@@ -174,7 +174,7 @@ _atomic_replace() {
 # --- usage --------------------------------------------------------------------
 usage() {
 	cat >&2 <<'EOF'
-Usage: karakuri-loopback <command> [args...]
+Usage: kt-loopback <command> [args...]
 
   install                     Install the LaunchDaemon and the config file (run once, then after upgrades)
   add <addr> [hostname...]    Alias <addr> on lo0, remember it, and map the hostnames to it in /etc/hosts
@@ -194,7 +194,7 @@ plumbs the address you name. Record the assignment in the project's
 .devcontainer/README.md.
 
 When run directly, the file is loopback-setup.sh; karakuri.sh exposes it as
-the shell function karakuri-loopback.
+the shell function kt-loopback.
 EOF
 	exit "${1:-1}"
 }
@@ -268,7 +268,7 @@ _check_hostname() {
 	# 拒否するので、ホスト名としては二度と指定できない。作れるが消せない状態を作らない
 	# ための検査で、判定は remove 側と同じ _looks_like_addr を使う。
 	if _looks_like_addr "$name"; then
-		_err "'${name}' looks like an address, not a hostname. The hostname positions of 'add' take names only — if you meant to alias another address, run a separate 'karakuri-loopback add ${name}'"
+		_err "'${name}' looks like an address, not a hostname. The hostname positions of 'add' take names only — if you meant to alias another address, run a separate 'kt-loopback add ${name}'"
 		return 1
 	fi
 
@@ -328,7 +328,7 @@ _conf_replace() {
 	# 待ちで止まっているプロセスがロックを握り続ける形になり、別の端末が
 	# 理由の見えないまま待たされる。失敗させて打ち直させる方が読める。
 	if ! cmp -s "$_csnap" "$CONF"; then
-		_die "${CONF} changed while this command was running — another 'karakuri-loopback' run or a hand edit got there first. Nothing was written; run the same command again"
+		_die "${CONF} changed while this command was running — another 'kt-loopback' run or a hand edit got there first. Nothing was written; run the same command again"
 	fi
 
 	# 退避は /etc/hosts と同じく 1 世代だけ。退避元が写しなのは意図的で、
@@ -519,7 +519,7 @@ _hosts_write() {
 	# パスワード待ちを挟む以上、写しを取ってから被せるまでには数十秒あることがあり、
 	# その間に他のプロセスが書いた分は、退避も写しから作るため黙って消える。
 	if ! cmp -s "$_snap" "$HOSTS"; then
-		_die "${HOSTS} changed while this command was running — another process (Docker Desktop, another 'karakuri-loopback' run, a hand edit) got there first. Nothing was written; run the same command again"
+		_die "${HOSTS} changed while this command was running — another process (Docker Desktop, another 'kt-loopback' run, a hand edit) got there first. Nothing was written; run the same command again"
 	fi
 
 	# 退避は毎回上書きの 1 世代だけ。世代を持たせると、どれが「壊れる前」なのかを選ぶ
@@ -720,7 +720,7 @@ _check_payload_paths() {
 	daemon_conf="$(awk '/^CONF=/ { sub(/^CONF=/, ""); print; exit }' "$src_daemon")"
 	[ -n "$daemon_conf" ] || _die "cannot find a 'CONF=' line in '${src_daemon}' — that does not look like the karakuri-loopback-aliases daemon. Refusing to install it"
 	if [ "$daemon_conf" != "$CONF" ]; then
-		_die "'${src_daemon}' reads its addresses from '${daemon_conf}', but this script writes them to '${CONF}'. Installing that pair would leave a daemon that never sees what 'karakuri-loopback add' records, and you would only notice after a reboot. Nothing was installed — make the two agree"
+		_die "'${src_daemon}' reads its addresses from '${daemon_conf}', but this script writes them to '${CONF}'. Installing that pair would leave a daemon that never sees what 'kt-loopback add' records, and you would only notice after a reboot. Nothing was installed — make the two agree"
 	fi
 
 	# plist 側は ProgramArguments の最初の <string>。
@@ -771,7 +771,7 @@ cmd_install() {
 # 張り直す。macOS では 127.0.0.1 以外の loopback アドレスは明示的に
 # 張らないと bind できず、張った結果は再起動で消えるため。
 #
-# `karakuri-loopback add <addr>` が末尾に追記する。手で編集してもよい:
+# `kt-loopback add <addr>` が末尾に追記する。手で編集してもよい:
 # 空行と # で始まる行は無視され、2 番目以降のフィールドも無視される
 # （行末に覚え書きを書ける）。
 #
@@ -813,7 +813,7 @@ EOF
 		printf 'launchd: bootstrapped com.karakuri.loopback-aliases\n'
 	else
 		bootstrap_failed=1
-		_err "'launchctl bootstrap system ${PLIST_PATH}' failed. The most likely reason is that the job is already bootstrapped: 'bootout' can return before launchd has finished unloading it. Check with 'sudo launchctl print system/com.karakuri.loopback-aliases'; if it is there, run 'sudo launchctl bootout system/com.karakuri.loopback-aliases' and then 'karakuri-loopback install' again. Carrying on with the addresses below so that they are usable right now"
+		_err "'launchctl bootstrap system ${PLIST_PATH}' failed. The most likely reason is that the job is already bootstrapped: 'bootout' can return before launchd has finished unloading it. Check with 'sudo launchctl print system/com.karakuri.loopback-aliases'; if it is there, run 'sudo launchctl bootout system/com.karakuri.loopback-aliases' and then 'kt-loopback install' again. Carrying on with the addresses below so that they are usable right now"
 	fi
 
 	# 設定済みのアドレスを今この場で張る。plist は RunAtLoad なので bootstrap した時点で
@@ -832,7 +832,7 @@ EOF
 	done <<<"$(_conf_addrs)"
 
 	if [ "$count" -eq 0 ]; then
-		printf "config: no addresses yet — add one with 'karakuri-loopback add <addr> [hostname...]'\n"
+		printf "config: no addresses yet — add one with 'kt-loopback add <addr> [hostname...]'\n"
 	fi
 
 	if [ "$bootstrap_failed" -eq 1 ]; then
@@ -855,7 +855,7 @@ cmd_add() {
 		_check_hostname "$n" || exit 1
 	done
 
-	[ -f "$CONF" ] || _die "no ${CONF}. Run 'karakuri-loopback install' first"
+	[ -f "$CONF" ] || _die "no ${CONF}. Run 'kt-loopback install' first"
 
 	_conf_snapshot
 
@@ -871,7 +871,7 @@ cmd_add() {
 		for n in "$@"; do
 			owner="$(_body_addr_of_name "$old" "$n")"
 			if [ -n "$owner" ] && [ "$owner" != "$addr" ]; then
-				_die "'${n}' is already mapped to ${owner} in the managed block of ${HOSTS}. Run 'karakuri-loopback remove ${n}' first if you want to move it to ${addr}"
+				_die "'${n}' is already mapped to ${owner} in the managed block of ${HOSTS}. Run 'kt-loopback remove ${n}' first if you want to move it to ${addr}"
 			fi
 		done
 	fi
@@ -991,7 +991,7 @@ _remove_name() {
 	_hosts_write "$new" || exit 1
 	printf "hosts: dropped '%s' from %s (backup: %s)\n" "$name" "$HOSTS" "$HOSTS_BAK"
 
-	printf "lo0: %s is still aliased and still listed in %s — run 'karakuri-loopback remove %s' if you want the address gone too\n" "$owner" "$CONF" "$owner"
+	printf "lo0: %s is still aliased and still listed in %s — run 'kt-loopback remove %s' if you want the address gone too\n" "$owner" "$CONF" "$owner"
 	return 0
 }
 
@@ -1015,7 +1015,7 @@ cmd_list() {
 
 	printf 'config (%s):\n' "$CONF"
 	if [ ! -f "$CONF" ]; then
-		printf "  (no config file — run 'karakuri-loopback install')\n"
+		printf "  (no config file — run 'kt-loopback install')\n"
 	elif [ -z "$conf_addrs" ]; then
 		printf '  (empty)\n'
 	else
@@ -1031,7 +1031,7 @@ cmd_list() {
 			if _list_contains "$lo_addrs" "$a"; then
 				printf '  %s\n' "$a"
 			else
-				printf '! %s   (listed but not up on lo0 — run "karakuri-loopback add %s")\n' "$a" "$a"
+				printf '! %s   (listed but not up on lo0 — run "kt-loopback add %s")\n' "$a" "$a"
 			fi
 		done <<<"$conf_addrs"
 	fi
