@@ -2,7 +2,6 @@
 status: draft
 type: fix
 base: main
-issue: 76
 targets:
   - host-tools/dock.sh
   - host-tools/karakuri.sh
@@ -15,6 +14,7 @@ bundle:
   - 0093-host-tools-command-rename
   - 0094-dev-up-devcontainer-cli
   - 0095-dev-rebuild
+  - 0096-dock-sh-rename
 verify:
   - pnpm lint
   - pnpm lint:sh
@@ -25,7 +25,7 @@ verify:
 
 ## 内容
 
-この束は、host-tools の次のメジャー版（`host-tools-v3.0.0`）に載せる破壊的変更をまとめたものである。0093 で公開関数の接頭辞を `kt-` に変えて dev のコマンドを起動と入室に分け、0094 で dev の起動時に devcontainer CLI で `postStartCommand` を走らせ、0095 で作り直しのコマンドを足す。この順に依存する。利用側はタグの clone で受け取るので、タグを打つのは 3 枚すべてのマージの後にする。
+この束は、host-tools の次のメジャー版（`host-tools-v3.0.0`）に載せる破壊的変更をまとめたものである。0093 で公開関数の接頭辞を `kt-` に変えて dev のコマンドを起動と入室に分け、0094 で dev の起動時に devcontainer CLI で `postStartCommand` を走らせ、0095 で作り直しのコマンドを足し、0096 で `dock.sh` を改名する。この順に依存する。利用側はタグの clone で受け取るので、タグを打つのは 4 枚すべてのマージの後にする。
 
 責務の境界は次のとおりとする。karakuri が負うのは、配布物（イメージと host-tools）の安全性と、外部ツールの呼び出し方である。docker・git・ssh・Node・bw・devcontainer CLI の導入・更新・監視は利用者が負い、karakuri は必要なツールと推奨の導入方法を文書に書き、無ければ案内を出して止まる。
 
@@ -46,7 +46,7 @@ firewall だけを直接適用しているのは、`docker start` が `postStart
 5. 対象サービスに firewall が適用されていることを確かめる。適用されていなければ、`devcontainer.json` の `postStartCommand` に雛形の行を書いて作り直すよう案内し、非ゼロで終わる
 
 1 と 2 をコンテナを止める前に行うのは、最後まで進めないと分かっている状態で動いているコンテナを止めないためである。
-firewall の直接の適用はやめ、`postStartCommand` に任せる。`dock.sh` を使うプロジェクトは雛形に従っている前提で、雛形の `postStartCommand` は firewall を適用する。書き忘れは VS Code で起動したときにも firewall が無い状態になるので、`dock.sh` が代わりに適用して隠すより、手順 5 で不備として知らせて `devcontainer.json` を直してもらう。非ゼロで終わるので、firewall の無いコンテナへ secret を注入することも無い。
+firewall の直接の適用はやめ、`postStartCommand` に任せる。`dock.sh` を使うプロジェクトは雛形に従っている前提で、雛形の `postStartCommand` は firewall を適用する。secret の注入に `kt-dev-up` が要るので、VS Code だけで開発する利用者も手順 5 の確認を通る。書き忘れは VS Code で起動したときにも firewall が無い状態になるので、`dock.sh` が代わりに適用して隠すより、手順 5 で不備として知らせて `devcontainer.json` を直してもらう。非ゼロで終わるので、firewall の無いコンテナへ secret を注入することも無い。
 これで `kt-dev-up` と VS Code の拡張のどちらで起動しても、firewall はプロジェクトの `postStartCommand` が適用する。拡張は `dock.sh` を通らず自分で `postStartCommand` を走らせるので、拡張側の動きは変わらない。
 
 手順 5 は、対象サービスで root として `iptables -S INPUT` を実行し、`-P INPUT DROP` の行があるかを見る。INPUT の既定の方針は `layer` と `mode` のどの組み合わせでも DROP になる（`l3` の `audit` では OUTPUT が ACCEPT になるので、OUTPUT では判定できない）。コンテナを起動し直すとルールは消えるので、前回の適用を誤って拾うことは無い。見るのは適用の有無だけで、許可リストの中身や版の新しさは見ない。
@@ -94,6 +94,7 @@ CLI は結果の JSON を stdout に出すので、stderr へ逃がして `--ens
 - CLI が無いときに `postStartCommand` を飛ばして起動すること。`postStartCommand` が走らない不具合が残るため
 - コンテナが無いときの作成。今までどおりエラーで終わる（0095）
 - 途中で失敗したときに、止めたコンテナを元の状態へ戻すこと
+- `dock.sh` の改名（0096）
 - ワークスペースのフォルダを作成後に移動した場合の対応。手順 2 の案内で止まる
 - `remoteEnv` の `${localEnv:...}` でホストの環境変数が読まれることを塞ぐこと。コンテナの作成時や VS Code の接続時と同じ経路であり、文書の注意に留める
 - `postStartCommand` の項目が終わらない場合の打ち切り
