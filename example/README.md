@@ -137,14 +137,14 @@ entrypoint 完了後に exec するため `/run/secrets` は注入済み。1 回
 
 ## dev の起動
 
-VSCode 等の devcontainer 拡張でそのまま起動してよい。prod-run.sh は使わない（prod-run.sh の経路は prod-entrypoint.sh 専用で、dev container の起動ライフサイクルとは別物）。
+VSCode 等の devcontainer 拡張でそのまま起動してよい（secret の注入に使う `kt-dev-up` には、拡張で起動する場合も devcontainer CLI が要る。[`host-tools/README.md`](../host-tools/README.md) の「devcontainer CLI を用意する」）。prod-run.sh は使わない（prod-run.sh の経路は prod-entrypoint.sh 専用で、dev container の起動ライフサイクルとは別物）。
 
 dev 鍵（`DOTENV_PRIVATE_KEY_LOCAL` / `_DEVELOPMENT`、dev 用の fine-scoped GH_TOKEN 等）も prod と同じ broker 方式で注入する。従来の `env_file`（`dev/.env.container`）はホスト不揮発ディスク上の恒久平文となるため廃止する。
 
 1. dev 鍵束を Bitwarden に用意する。個人分は `env/<project>/dev`、チーム共有分は共有コレクションの `env/<project>/shared/dev`、**全プロジェクト共通の個人分は `env/_common/dev`**（`_` 接頭辞はプロジェクト名との衝突回避。プロジェクト slug は kebab-case とし、`_` 始まりのプロジェクトを作らない）
 
    `env/_common/dev` に置くものの代表が **`SSH_AUTHORIZED_KEYS`**（値 = 自分の SSH 公開鍵 1 行、`ssh-ed25519 AAAA... user@host` の形そのまま）。devcontainer-base v2 の sshd が `/run/secrets/SSH_AUTHORIZED_KEYS` を認可鍵として直接読むため、これだけで SSH port forwarding のログインが有効になる（[PORT-FORWARDING.md](../images/devcontainer-base/PORT-FORWARDING.md)）。受託案件などプロジェクト単位で別の鍵を使う場合は `env/<project>/dev` に同名キーを置けば後勝ちで上書きされる
-2. ホストで `kt-dev-up -p app-dev -b app` を実行し、起動と注入を済ませる。未起動なら起動し、secret が未注入なら broker の出力を `docker exec -i` 経由でコンテナ内の取込スクリプトへパイプして、鍵を `/run/secrets/<VAR 名>`（tmpfs、umask 077）へ書く。port forwarding まで済ませたところで終わり、対話シェルは開かない。
+2. ホストで `kt-dev-up -p app-dev -b app` を実行し、起動と注入を済ませる。コンテナが止まっているか secret が未注入なら project を再起動して `postStartCommand` を走らせ（注意点は [`host-tools/README.md`](../host-tools/README.md) の「dev container に入る」）、secret が未注入なら broker の出力を `docker exec -i` 経由でコンテナ内の取込スクリプトへパイプして、鍵を `/run/secrets/<VAR 名>`（tmpfs、umask 077）へ書く。port forwarding まで済ませたところで終わり、対話シェルは開かない。
 
    ```sh
    kt-dev-up -p app-dev -b app

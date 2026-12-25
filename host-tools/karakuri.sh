@@ -506,7 +506,7 @@ _karakuri_dev_inject() {
 # 「1. `~/.ssh/config`」）。
 #
 # `dock.sh` を 2 回呼ぶのは、コンテナの起動状態を変えずに secret の有無だけを見る
-# `--secrets-ok` と、project 全体の起動・firewall 適用までを担う
+# `--secrets-ok` と、project 全体の起動と起動時のコマンドの実行までを担う
 # `--ensure-running` の役目が分かれているため。
 #
 # port forwarding を張るかどうかは `ssh -G <host>` の実効設定に `localforward` が
