@@ -43,14 +43,17 @@ firewall だけを直接適用しているのは、`docker start` が `postStart
 2. 対象コンテナのラベル `devcontainer.local_folder` と `devcontainer.config_file` を読む。ラベルが無いか、指すディレクトリやファイルがホストに無ければ、devcontainer ツールで作り直すよう案内して非ゼロで終わる
 3. project の全コンテナを止め、対象サービス以外、対象サービスの順に起動する（今と同じ）
 4. `devcontainer run-user-commands --container-id <対象> --workspace-folder <local_folder> --config <config_file> --skip-post-attach` を呼ぶ。失敗なら非ゼロで終わる
+5. 対象サービスに firewall が適用されていることを確かめる。適用されていなければ、`devcontainer.json` の `postStartCommand` に雛形の行を書いて作り直すよう案内し、非ゼロで終わる
 
 1 と 2 をコンテナを止める前に行うのは、最後まで進めないと分かっている状態で動いているコンテナを止めないためである。
-firewall の直接の適用はやめ、`postStartCommand` に任せる。`dock.sh` を使うプロジェクトは雛形に従っている前提で、雛形の `postStartCommand` は firewall を適用する。書き忘れは VS Code で起動したときにも firewall が無い状態になるので、`dock.sh` だけで補っても塞げない。
+firewall の直接の適用はやめ、`postStartCommand` に任せる。`dock.sh` を使うプロジェクトは雛形に従っている前提で、雛形の `postStartCommand` は firewall を適用する。書き忘れは VS Code で起動したときにも firewall が無い状態になるので、`dock.sh` が代わりに適用して隠すより、手順 5 で不備として知らせて `devcontainer.json` を直してもらう。非ゼロで終わるので、firewall の無いコンテナへ secret を注入することも無い。
 これで `kt-dev-up` と VS Code の拡張のどちらで起動しても、firewall はプロジェクトの `postStartCommand` が適用する。拡張は `dock.sh` を通らず自分で `postStartCommand` を走らせるので、拡張側の動きは変わらない。
+
+手順 5 は、対象サービスで root として `iptables -S INPUT` を実行し、`-P INPUT DROP` の行があるかを見る。INPUT の既定の方針は `layer` と `mode` のどの組み合わせでも DROP になる（`l3` の `audit` では OUTPUT が ACCEPT になるので、OUTPUT では判定できない）。コンテナを起動し直すとルールは消えるので、前回の適用を誤って拾うことは無い。見るのは適用の有無だけで、許可リストの中身や版の新しさは見ない。
 
 `postAttachCommand` はエディタの接続時のものなので走らせない。
 CLI は結果の JSON を stdout に出すので、stderr へ逃がして `--ensure-running` の stdout を空に保つ。
-4 で失敗するとコンテナは起動したまま残るが、secret は未注入なので、次の `kt-dev-up` が再起動からやり直す。
+4 か 5 で失敗するとコンテナは起動したまま残るが、secret は未注入なので、次の `kt-dev-up` が再起動からやり直す。
 
 ### `devcontainer up` を使わない理由
 
@@ -69,6 +72,7 @@ CLI は結果の JSON を stdout に出すので、stderr へ逃がして `--ens
 
 未確認で、検収で確かめるものは次のとおり。
 
+- 手順 5 の判定が、firewall の適用後に通り、適用前には通らないこと。`init-project-firewall.sh` のコードを読んで決めた条件で、実行はしていない
 - VS Code の拡張で作ったコンテナに 3 つのラベルが付くこと。devcontainer CLI で作ったコンテナに付くことは観測済みである（#76）
 - VS Code の拡張で作ったコンテナで、CLI の印が無いために `postCreateCommand` がもう一度走るかどうか
 - Git Bash で、ラベルの Windows 形式のパスが存在の検査と CLI の両方に通ること
@@ -93,11 +97,13 @@ CLI は結果の JSON を stdout に出すので、stderr へ逃がして `--ens
 - ワークスペースのフォルダを作成後に移動した場合の対応。手順 2 の案内で止まる
 - `remoteEnv` の `${localEnv:...}` でホストの環境変数が読まれることを塞ぐこと。コンテナの作成時や VS Code の接続時と同じ経路であり、文書の注意に留める
 - `postStartCommand` の項目が終わらない場合の打ち切り
-- `postStartCommand` に firewall が書かれているか、適用されたかの検査
+- firewall の中身（許可リスト・遮断の実効・スクリプトの版）の検査
+- 既に使える状態のコンテナに対する firewall の検査。何もせず 0 を返す約束を変えない
 
 ### 検収
 
 - `postStartCommand` に firewall 以外の項目を持つプロジェクトで `kt-dev-up` を打ち、その項目が走り、firewall が適用されていること
+- `postStartCommand` に firewall を書いていないプロジェクトでは、案内を出して止まり、secret が注入されないこと
 - コンテナの id が前後で変わらないこと
 - `initializeCommand` を書いたプロジェクトで、それがホストで走らないこと
 - macOS と Windows の Git Bash の両方で通ること
@@ -109,7 +115,7 @@ CLI は結果の JSON を stdout に出すので、stderr へ逃がして `--ens
 
 いずれも `docs/guarantees.md` の `host-tools/tests/dock.test.sh` の節に載せる。
 
-- 起動確認モードは、対象サービスと同じ project の全コンテナが起動中で secret が注入済み、という条件が揃わなければ、project の全コンテナを停止し、対象サービス以外を先に、対象サービスを最後に起動し、`devcontainer.json` の起動時のコマンドを走らせてから 0 を返す。起動時のコマンドに失敗すれば非ゼロで終わる。いずれも stdout は空である（テスト: "--ensure-running restarts the project, then runs the start commands"、"--ensure-running fails when the start commands fail"）
+- 起動確認モードは、対象サービスと同じ project の全コンテナが起動中で secret が注入済み、という条件が揃わなければ、project の全コンテナを停止し、対象サービス以外を先に、対象サービスを最後に起動し、`devcontainer.json` の起動時のコマンドを走らせ、対象サービスに egress-guard の firewall が適用されていることを確かめてから 0 を返す。起動時のコマンドに失敗したとき、または firewall が適用されていないときは非ゼロで終わる。固定しているのは適用の有無までで、firewall の中身は見ない。いずれも stdout は空である（テスト: "--ensure-running restarts the project, then runs the start commands"、"--ensure-running fails when the start commands fail"、"--ensure-running fails when the firewall is not in place"）
 - devcontainer CLI が無いとき、または作成元のワークスペースがホストに見つからないとき、起動確認モードはどのコンテナも止めずに非ゼロで終わり、対処を stderr に示す（テスト: "--ensure-running stops nothing when it cannot run the start commands"）
 - `kt-dev-up` でコンテナを起動すると、コンテナの作成時に `devcontainer.json` にあった `postStartCommand` の全項目が走る: 未検証の約束 (テスト困難: Docker と devcontainer CLI の実物が要る。検収で確認する)
 - `kt-dev-up` は、ワークスペースの `devcontainer.json` に書かれたコマンドをホストで実行しない: 未検証の約束 (テスト困難: devcontainer CLI の実物が要る。検収で確認する)
@@ -121,4 +127,4 @@ CLI は結果の JSON を stdout に出すので、stderr へ逃がして `--ens
 
 ### 廃止する保証
 
-- 「起動確認モードは、上の条件が揃わなければ project の全コンテナを停止し、…対象サービスに egress-guard の firewall を適用してから 0 を返す。…」: 停止と起動の順序は変えず、上の 1 行目に置き換える。firewall の適用は `dock.sh` の約束から外れ、プロジェクトの `postStartCommand` に書かれていることが条件になる
+- 「起動確認モードは、上の条件が揃わなければ project の全コンテナを停止し、…対象サービスに egress-guard の firewall を適用してから 0 を返す。…」: 停止と起動の順序は変えず、上の 1 行目に置き換える。firewall は `dock.sh` が適用するものから、プロジェクトの `postStartCommand` が適用し `dock.sh` が確かめるものに変わる
