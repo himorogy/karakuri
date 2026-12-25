@@ -2,6 +2,7 @@
 status: draft
 type: fix
 base: main
+issue: 76
 targets:
   - host-tools/dock.sh
   - host-tools/karakuri.sh
@@ -32,6 +33,8 @@ verify:
 
 `dock.sh --ensure-running` は、コンテナを `docker start` で起こした後に egress-guard の firewall だけを適用する。`devcontainer.json` の `postStartCommand` に firewall 以外の項目（ローカルの DB の起動など）を持つプロジェクトでは、それが走らないまま起動が終わる。secret が未注入なら作成の直後でも再起動になるので、通常の手順で必ず起きる。
 
+firewall だけを直接適用しているのは、`docker start` が `postStartCommand` を走らせず、`dock.sh` が起動した dev に firewall が無かったためである（0043）。firewall 以外の項目は、そのときの対象に入っていなかった。
+
 ### 変更
 
 `--ensure-running` のうち、project が使える状態でないときの処理を次の順にする。使える状態（全コンテナが起動中で secret が注入済み）なら、今までどおり何もせず 0 を返し、CLI も要求しない。
@@ -43,7 +46,13 @@ verify:
 5. `devcontainer run-user-commands --container-id <対象> --workspace-folder <local_folder> --config <config_file> --skip-post-attach` を呼ぶ。失敗なら非ゼロで終わる
 
 1 と 2 をコンテナを止める前に行うのは、最後まで進めないと分かっている状態で動いているコンテナを止めないためである。
-4 を 5 より前に置くので、`postStartCommand` の項目は firewall の内側で走る。`postStartCommand` に firewall が書いてあれば重ねて適用されるが、害は無い。
+5 で `postStartCommand` が走るようになっても、4 の直接の適用は残す。理由は次の 2 つである。
+
+- `postStartCommand` に firewall を書いていないプロジェクトでも、`dock.sh` が起動した dev には必ず適用される。残さないと、書き忘れに気づかないまま secret の注入へ進む
+- オブジェクト形式の `postStartCommand` は項目を並行に走らせるので、5 に任せると、ほかの項目が firewall の適用より先に通信しうる
+
+`postStartCommand` に firewall が書いてあれば重ねて適用されるが、害は無い。
+VS Code の拡張がコンテナを起動する経路は `dock.sh` を通らず、拡張が自分で `postStartCommand` を走らせる。そこでの firewall は、今と同じくプロジェクトの `postStartCommand` が担うので、雛形の記述は変えない。
 `postAttachCommand` はエディタの接続時のものなので走らせない。
 CLI は結果の JSON を stdout に出すので、stderr へ逃がして `--ensure-running` の stdout を空に保つ。
 5 で失敗するとコンテナは起動したまま残るが、secret は未注入なので、次の `kt-dev-up` が再起動からやり直す。
@@ -65,7 +74,7 @@ CLI は結果の JSON を stdout に出すので、stderr へ逃がして `--ens
 
 未確認で、検収で確かめるものは次のとおり。
 
-- Compose で作ったコンテナに 3 つのラベルが付くこと
+- VS Code の拡張で作ったコンテナに 3 つのラベルが付くこと。devcontainer CLI で作ったコンテナに付くことは観測済みである（#76）
 - VS Code の拡張で作ったコンテナで、CLI の印が無いために `postCreateCommand` がもう一度走るかどうか
 - Git Bash で、ラベルの Windows 形式のパスが存在の検査と CLI の両方に通ること
 
