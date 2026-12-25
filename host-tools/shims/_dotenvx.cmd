@@ -9,7 +9,7 @@ rem ため、改行を含む値を持つ無関係な変数に影響されない�
 set DOTENV_PRIVATE_KEY >nul 2>&1
 if errorlevel 1 (
   echo _dotenvx: no DOTENV_PRIVATE_KEY* found in the environment 1>&2
-  echo _dotenvx:   supply it via 'karakuri-run', or set it directly as an 1>&2
+  echo _dotenvx:   supply it via 'kt-run', or set it directly as an 1>&2
   echo _dotenvx:   environment variable ^(e.g. from CI secrets^) 1>&2
   exit /b 1
 )

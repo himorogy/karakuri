@@ -76,8 +76,8 @@ Modes:
                     stopped or secrets are not injected.
 
   The default mode (-w <workspace> optional), --ensure-running, and
-  --secrets-ok are internal plumbing that 'karakuri-dock' uses -- not meant
-  to be run directly.
+  --secrets-ok are internal plumbing that 'kt-dev-up' and 'kt-dev-shell' use
+  -- not meant to be run directly.
 EOF
 }
 
@@ -275,11 +275,11 @@ case "$mode" in
     # fd 1 IS the SSH transport -- see CONTRACT at the top of this file.
     stdio)
         # 停止中のコンテナは起動しない。起動は --ensure-running
-        # （karakuri-dock up から呼ばれる）の役目にする。ここで
+        # （kt-dev-up から呼ばれる）の役目にする。ここで
         # `docker start` を呼ぶと、firewall 適用も secret 注入も伴わない
         # dev container が起きてしまう。
         if [[ "$running" != "true" ]]; then
-            echo "dock: dev container for '${project}' is not running. Start it on the host with 'karakuri-dock -p ${project} up' (plus your usual -b/-H/-w), then reconnect" >&2
+            echo "dock: dev container for '${project}' is not running. Start it on the host with 'kt-dev-up -p ${project}' (plus your usual -b/-H), then reconnect" >&2
             exit 1
         fi
 
@@ -288,7 +288,7 @@ case "$mode" in
         # しない（非対話の ssh 接続の裏で黙って認可を求めると応答できない
         # まま固まる）。
         if ! docker exec -u root "$container" test -f /run/secrets/SSH_AUTHORIZED_KEYS >/dev/null 2>&1; then
-            echo "dock: secrets are not injected into dev container for '${project}'. Run 'karakuri-dock -p ${project} up' on the host (plus your usual -b/-H/-w), then reconnect" >&2
+            echo "dock: secrets are not injected into dev container for '${project}'. Run 'kt-dev-up -p ${project}' on the host (plus your usual -b/-H), then reconnect" >&2
             exit 1
         fi
 
@@ -303,7 +303,7 @@ case "$mode" in
         # 停止中のコンテナは起動しない（--stdio と同じ理由。上のコメント
         # 参照）。
         if [[ "$running" != "true" ]]; then
-            echo "dock: dev container for '${project}' is not running. Start it on the host with 'karakuri-dock -p ${project} up' (plus your usual -b/-H/-w), then reconnect" >&2
+            echo "dock: dev container for '${project}' is not running. Start it on the host with 'kt-dev-up -p ${project}' (plus your usual -b/-H), then reconnect" >&2
             exit 1
         fi
 
