@@ -77,7 +77,7 @@ else
 	ng "否定対照: 鍵が無いときは実体を起動しない (dotenvx was invoked)"
 fi
 case "$CASE_STDERR" in
-*"karakuri-run"*) ok "the error message names a supply mechanism (karakuri-run)" ;;
+*"kt-run"*) ok "the error message names a supply mechanism (kt-run)" ;;
 *) ng "the error message did not name a supply mechanism (stderr: $CASE_STDERR)" ;;
 esac
 

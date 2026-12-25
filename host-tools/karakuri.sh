@@ -4,7 +4,7 @@
 #   . ~/.config/karakuri/host-tools/karakuri.sh
 #
 # 置き場所の理由は host-tools/README.md「これは何か」。
-# 関数の一覧と環境変数の説明・現在値は karakuri-help が出す。
+# 関数の一覧と環境変数の説明・現在値は kt-help が出す。
 #
 # 関数ファイルにしてあるのは、broker の項目名・compose project 名・対話 prod の
 # 二段構え・port forwarding の ControlPath の規約を決めた側が呼び出しも配れば、
@@ -12,10 +12,10 @@
 # 済むため。環境そのもの（bw の在処・org 名・compose ファイルの配置先）は
 # karakuri からは決められないので、環境変数として利用側に残す。
 #
-# 名前が長いのは、source される側が `pf` や `prod-run` のような一般的な名前を
-# 取ると利用者の既存の関数を黙って覆ってしまうため。短縮は利用者が alias で
-# 付ける（例は host-tools/README.md「alias と設定の例」。長い名前は短くできるが、
-# 先に短い名前を取られると利用者は元に戻せない）。
+# 公開する関数に `kt-`（karakuri tools の略）の接頭辞を付けるのは、source される
+# 側が `pf` や `prod-run` のような一般的な名前を取ると利用者の既存の関数を黙って
+# 覆ってしまうため。さらに短くしたければ利用者が alias で付ける（例は
+# host-tools/README.md「alias と設定の例」）。
 #
 # --- 実装上の規律 ---------------------------------------------------------------
 #
@@ -33,7 +33,7 @@
 #
 # --- broker の差し替え候補（未実装のメモ） --------------------------------------
 # プロンプト回数を減らす案が2つある。どちらも未実装で、差し替え点は既存の
-# karakuri-broker-command のままである。
+# kt-broker-command のままである。
 #
 #   - macOS Keychain を Bitwarden の前段キャッシュにする
 #   - 秘密を自プロセスのメモリだけで保持する常駐 agent
@@ -69,8 +69,7 @@ fi
 
 # --- 内部ヘルパー ---------------------------------------------------------------
 # 接頭辞 `_karakuri_` の関数と変数は内部用。利用者が呼ぶことは想定していない
-# （補完で `karakuri-` を打ったときに一覧へ出ないよう、区切りも `-` ではなく
-# `_` にしてある）。
+# （公開する関数と見分けられるよう、区切りも `-` ではなく `_` にしてある）。
 
 # _karakuri_tool <name> — 実行するスクリプトの在処を stdout に出す。
 #
@@ -214,14 +213,14 @@ _karakuri_shquote() {
 # プロジェクト個人」で、同名の鍵は後から来た値が勝つ（取込側の挙動）ので、右に
 # あるものほど強い。
 
-# karakuri-broker-command <dev|prod> <project> — 引数は、プロジェクトごとに別の
+# kt-broker-command <dev|prod> <project> — 引数は、プロジェクトごとに別の
 # broker を使う実装のために渡してある（既定の実装は使わない）。
-karakuri-broker-command() {
+kt-broker-command() {
 	_karakuri_tool broker-bitwarden.sh
 }
 
-# karakuri-broker-env <dev|prod> <project> — `NAME=VALUE` を 1 行 1 変数で出す。
-karakuri-broker-env() {
+# kt-broker-env <dev|prod> <project> — `NAME=VALUE` を 1 行 1 変数で出す。
+kt-broker-env() {
 	if [ -n "${KARAKURI_BW_BIN:-}" ]; then
 		printf 'BROKER_BW_BIN=%s\n' "$KARAKURI_BW_BIN"
 	fi
@@ -235,11 +234,26 @@ karakuri-broker-env() {
 		printf 'BROKER_BW_ITEM=env/%s/shared/prod,env/%s/prod\n' "$2" "$2"
 		;;
 	*)
-		echo "karakuri-broker-env: unknown kind '$1' (expected 'dev' or 'prod')" >&2
+		echo "kt-broker-env: unknown kind '$1' (expected 'dev' or 'prod')" >&2
 		return 1
 		;;
 	esac
 	return 0
+}
+
+# 旧名で差し替えている利用者の関数は、呼ばないだけだと黙って無視され、既定の
+# Bitwarden broker が使われる。
+_karakuri_refuse_old_broker() {
+	local pair old new found=0
+	for pair in "karakuri-broker-command kt-broker-command" "karakuri-broker-env kt-broker-env"; do
+		old="${pair% *}"
+		new="${pair#* }"
+		if typeset -f "$old" >/dev/null 2>&1; then
+			echo "karakuri: your function '${old}' is not used any more. Rename it to '${new}', then unset the old one (unset -f ${old}) or open a new shell" >&2
+			found=1
+		fi
+	done
+	[ "$found" -eq 0 ]
 }
 
 # _karakuri_broker_env_into <dev|prod> <project> — 上の出力を、呼び出し元が
@@ -249,7 +263,7 @@ karakuri-broker-env() {
 # export すると BROKER_BW_ITEM が以降ずっと残って、次に別プロジェクトを触ったとき
 # に古い項目名が効いてしまうため。
 _karakuri_broker_env_into() {
-	_karakuri_be_out="$(karakuri-broker-env "$1" "$2")" || {
+	_karakuri_be_out="$(kt-broker-env "$1" "$2")" || {
 		unset _karakuri_be_out
 		return 1
 	}
@@ -261,7 +275,7 @@ _karakuri_broker_env_into() {
 		case "$_karakuri_be_line" in
 		[A-Za-z_]*=*) ;;
 		*)
-			echo "karakuri: karakuri-broker-env produced a line that is not NAME=VALUE: '${_karakuri_be_line}'" >&2
+			echo "karakuri: kt-broker-env produced a line that is not NAME=VALUE: '${_karakuri_be_line}'" >&2
 			unset _karakuri_be_out _karakuri_be_line
 			return 1
 			;;
@@ -281,7 +295,7 @@ EOF
 
 # _karakuri_check_loopback <host> — その host の LocalForward が bind しようと
 # している 127.x のアドレスが lo0 に載っているかを、ssh を起こす前に見る。
-# 載っていないものがあれば、直し方（karakuri-loopback add）を添えて 1 を返す。
+# 載っていないものがあれば、直し方（kt-loopback add）を添えて 1 を返す。
 #
 # macOS だけの問題である。Linux は 127.0.0.0/8 の全体が最初から bind できるが、
 # macOS は 127.0.0.1 以外の loopback アドレスを `ifconfig lo0 alias` で有効化
@@ -322,7 +336,7 @@ _karakuri_check_loopback() {
 		case "$lo" in
 		*"inet $addr "*) continue ;;
 		esac
-		echo "karakuri-port-forward: loopback alias ${addr} is not on lo0, so the forward cannot bind. Run: karakuri-loopback add ${addr}" >&2
+		echo "kt-port-forward: loopback alias ${addr} is not on lo0, so the forward cannot bind. Run: kt-loopback add ${addr}" >&2
 		missing=1
 	done <<EOF
 ${addrs}
@@ -332,14 +346,14 @@ EOF
 	return 0
 }
 
-# karakuri-port-forward <host> — port forwarding を張り直す。
+# kt-port-forward <host> — port forwarding を張り直す。
 #
 # 「張る」ではなく「張り直す」なのは、コンテナを作り直した後の再接続が主な用途
 # で、古い master が残ったままだと新しいコンテナへ繋いだつもりで死んだセッション
 # を使い続けることになるため。
-karakuri-port-forward() {
+kt-port-forward() {
 	if [ "$#" -ne 1 ]; then
-		echo "Usage: karakuri-port-forward <host>   (the full ssh host alias, as written in ~/.ssh/config)" >&2
+		echo "Usage: kt-port-forward <host>   (the full ssh host alias, as written in ~/.ssh/config)" >&2
 		return 1
 	fi
 
@@ -385,23 +399,23 @@ karakuri-port-forward() {
 		tail -n 20 "$log" >&2 2>/dev/null
 	fi
 
-	echo "karakuri-port-forward: 'ssh -fN ${host}' failed. Check that the container is up and that ~/.ssh/config has a Host entry for '${host}'" >&2
+	echo "kt-port-forward: 'ssh -fN ${host}' failed. Check that the container is up and that ~/.ssh/config has a Host entry for '${host}'" >&2
 	return 1
 }
 
-# karakuri-loopback <install|add|remove|list> [args...]
+# kt-loopback <install|add|remove|list> [args...]
 #
 # sudo を要求するのはこの関数だけ（loopback-setup.sh が内部で使う）。他の関数は
 # ssh を張る・docker を叩く・broker を呼ぶのいずれも利用者の権限で足りる。
 #
 # 例外を作ってでもこの形にしたのは、日常操作へ sudo を持ち込まないため。alias の
-# 付与を karakuri-port-forward の中でやると転送を張るたびにパスワードを聞かれ、
+# 付与を kt-port-forward の中でやると転送を張るたびにパスワードを聞かれ、
 # 聞かれ慣れた利用者は中身を読まずに通すようになる。特権が要るのは設定作業（一度
 # やれば再起動を跨いで残る）だけなので、そこをこの関数に閉じ込めた。
 #
 # サブコマンド名や引数の個数は検査せずそのまま渡す。同じ規則を 2 箇所に持つと片方
-# だけが古くなる（karakuri-prod-run が sha を検査しないのと同じ判断）。
-karakuri-loopback() {
+# だけが古くなる（kt-prod-run が sha を検査しないのと同じ判断）。
+kt-loopback() {
 	local setup
 	setup="$(_karakuri_tool loopback-setup.sh)" || return 1
 
@@ -410,17 +424,17 @@ karakuri-loopback() {
 
 # --- dev ------------------------------------------------------------------------
 
-# エラーメッセージの接頭辞を `karakuri-dock:` にそろえてある。利用者が打つのは
-# 常に `karakuri-dock` で、ここで失敗しても打ったコマンド名で出すため。
+# エラーメッセージの接頭辞を `kt-dev-up:` にそろえてある。利用者が打つのは
+# 常に `kt-dev-up` で、ここで失敗しても打ったコマンド名で出すため。
 _karakuri_dev_inject() {
-	local usage="Usage: karakuri-dock -p <compose-project> [-b <broker-key>] [-H <ssh-host>] [-s <service>] [-w <workspace>] [up]"
+	local usage="Usage: kt-dev-up -p <compose-project> [-b <broker-key>] [-H <ssh-host>] [-s <service>]"
 	local project="" broker_key="" service=""
 
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
 		-p)
 			if [ "$#" -lt 2 ]; then
-				echo "karakuri-dock: -p requires a value" >&2
+				echo "kt-dev-up: -p requires a value" >&2
 				echo "$usage" >&2
 				return 1
 			fi
@@ -429,7 +443,7 @@ _karakuri_dev_inject() {
 			;;
 		-b)
 			if [ "$#" -lt 2 ]; then
-				echo "karakuri-dock: -b requires a value" >&2
+				echo "kt-dev-up: -b requires a value" >&2
 				echo "$usage" >&2
 				return 1
 			fi
@@ -438,7 +452,7 @@ _karakuri_dev_inject() {
 			;;
 		-s)
 			if [ "$#" -lt 2 ]; then
-				echo "karakuri-dock: -s requires a value" >&2
+				echo "kt-dev-up: -s requires a value" >&2
 				echo "$usage" >&2
 				return 1
 			fi
@@ -450,7 +464,7 @@ _karakuri_dev_inject() {
 			return 0
 			;;
 		*)
-			echo "karakuri-dock: unexpected argument: $1" >&2
+			echo "kt-dev-up: unexpected argument: $1" >&2
 			echo "$usage" >&2
 			return 1
 			;;
@@ -465,13 +479,14 @@ _karakuri_dev_inject() {
 	[ -n "$broker_key" ] || broker_key="$project"
 	_karakuri_plain_name "broker key" "$broker_key" || return 1
 	if [ "$broker_key" = "_common" ]; then
-		echo "karakuri-dock: broker key '_common' is reserved — env/_common/dev already holds the personal secrets shared by every project, so using it as a project-specific key would read the same item twice" >&2
+		echo "kt-dev-up: broker key '_common' is reserved — env/_common/dev already holds the personal secrets shared by every project, so using it as a project-specific key would read the same item twice" >&2
 		return 1
 	fi
 
 	local dev_inject broker
 	dev_inject="$(_karakuri_tool dev-inject.sh)" || return 1
-	broker="$(karakuri-broker-command dev "$broker_key")" || return 1
+	_karakuri_refuse_old_broker || return 1
+	broker="$(kt-broker-command dev "$broker_key")" || return 1
 
 	local -a _karakuri_env
 	_karakuri_env=()
@@ -484,32 +499,29 @@ _karakuri_dev_inject() {
 	env "${_karakuri_env[@]}" "${_karakuri_dev_env[@]}" "$dev_inject"
 }
 
-# karakuri-dock -p <compose-project> [-b <broker-key>] [-H <ssh-host>]
-# [-s <service>] [-w <workspace>] [up]
-#
 # `-H` は ssh Host 別名（`ssh -G` の検査対象・失敗時のメッセージ・
-# `karakuri-port-forward` の呼び出し先）を `-p` と独立に指定する。利用者の
+# `kt-port-forward` の呼び出し先）を `-p` と独立に指定する。利用者の
 # `~/.ssh/config` の Host 別名が compose project 名と違うとき、`-p` の値で
 # `ssh -G` を引くと誤診断されるため（images/devcontainer-base/PORT-FORWARDING.md
 # 「1. `~/.ssh/config`」）。
 #
-# `dock.sh` を対話シェルなしで 2 回呼ぶのは、コンテナの起動状態を変えずに secret
-# の有無だけを見る `--secrets-ok` と、project 全体の起動・firewall 適用までを担う
+# `dock.sh` を 2 回呼ぶのは、コンテナの起動状態を変えずに secret の有無だけを見る
+# `--secrets-ok` と、project 全体の起動・firewall 適用までを担う
 # `--ensure-running` の役目が分かれているため。
 #
 # port forwarding を張るかどうかは `ssh -G <host>` の実効設定に `localforward` が
 # あるかで決める。config を自分で読み直さないので、`Host *` や `Include` まで込み
 # で ssh 自身の解決結果に従う。転送を持たないホストを黙って飛ばすと、`.ssh/config`
 # への `LocalForward` の書き忘れに気づけないので、飛ばしたことを stderr に 1 行出す。
-karakuri-dock() {
-	local usage="Usage: karakuri-dock -p <compose-project> [-b <broker-key>] [-H <ssh-host>] [-s <service>] [-w <workspace>] [up]"
-	local project="" broker_key="" ssh_host="" service="" workspace="" up=0
+kt-dev-up() {
+	local usage="Usage: kt-dev-up -p <compose-project> [-b <broker-key>] [-H <ssh-host>] [-s <service>]"
+	local project="" broker_key="" ssh_host="" service=""
 
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
 		-p)
 			if [ "$#" -lt 2 ]; then
-				echo "karakuri-dock: -p requires a value" >&2
+				echo "kt-dev-up: -p requires a value" >&2
 				echo "$usage" >&2
 				return 1
 			fi
@@ -518,7 +530,7 @@ karakuri-dock() {
 			;;
 		-b)
 			if [ "$#" -lt 2 ]; then
-				echo "karakuri-dock: -b requires a value" >&2
+				echo "kt-dev-up: -b requires a value" >&2
 				echo "$usage" >&2
 				return 1
 			fi
@@ -527,7 +539,7 @@ karakuri-dock() {
 			;;
 		-H)
 			if [ "$#" -lt 2 ]; then
-				echo "karakuri-dock: -H requires a value" >&2
+				echo "kt-dev-up: -H requires a value" >&2
 				echo "$usage" >&2
 				return 1
 			fi
@@ -536,32 +548,19 @@ karakuri-dock() {
 			;;
 		-s)
 			if [ "$#" -lt 2 ]; then
-				echo "karakuri-dock: -s requires a value" >&2
+				echo "kt-dev-up: -s requires a value" >&2
 				echo "$usage" >&2
 				return 1
 			fi
 			service="$2"
 			shift 2
 			;;
-		-w)
-			if [ "$#" -lt 2 ]; then
-				echo "karakuri-dock: -w requires a value" >&2
-				echo "$usage" >&2
-				return 1
-			fi
-			workspace="$2"
-			shift 2
-			;;
-		up)
-			up=1
-			shift
-			;;
 		-h | --help)
 			echo "$usage" >&2
 			return 0
 			;;
 		*)
-			echo "karakuri-dock: unexpected argument: $1" >&2
+			echo "kt-dev-up: unexpected argument: $1" >&2
 			echo "$usage" >&2
 			return 1
 			;;
@@ -582,7 +581,6 @@ karakuri-dock() {
 	local -a dock_argv
 	dock_argv=(-p "$project")
 	[ -z "$service" ] || dock_argv+=(-s "$service")
-	[ -z "$workspace" ] || dock_argv+=(-w "$workspace")
 
 	"$dock" "${dock_argv[@]}" --ensure-running || return 1
 
@@ -593,22 +591,77 @@ karakuri-dock() {
 		_karakuri_dev_inject "${inject_argv[@]}" || return 1
 	fi
 
-	local host
-	host="$ssh_host"
-
-	if ssh -G "$host" 2>/dev/null | grep -q '^localforward '; then
-		if ! karakuri-port-forward "$host"; then
-			if [ "$up" -eq 1 ]; then
-				return 1
-			fi
-			echo "karakuri-dock: port forwarding to '${host}' failed — continuing without it" >&2
-		fi
+	if ssh -G "$ssh_host" 2>/dev/null | grep -q '^localforward '; then
+		kt-port-forward "$ssh_host" || return 1
 	else
-		echo "karakuri-dock: '${host}' has no LocalForward in ~/.ssh/config — skipping port forwarding" >&2
+		echo "kt-dev-up: '${ssh_host}' has no LocalForward in ~/.ssh/config — skipping port forwarding" >&2
 	fi
 
-	if [ "$up" -eq 1 ]; then
-		return 0
+	return 0
+}
+
+kt-dev-shell() {
+	local usage="Usage: kt-dev-shell -p <compose-project> [-s <service>] [-w <workspace>]"
+	local project="" service="" workspace=""
+
+	while [ "$#" -gt 0 ]; do
+		case "$1" in
+		-p)
+			if [ "$#" -lt 2 ]; then
+				echo "kt-dev-shell: -p requires a value" >&2
+				echo "$usage" >&2
+				return 1
+			fi
+			project="$2"
+			shift 2
+			;;
+		-s)
+			if [ "$#" -lt 2 ]; then
+				echo "kt-dev-shell: -s requires a value" >&2
+				echo "$usage" >&2
+				return 1
+			fi
+			service="$2"
+			shift 2
+			;;
+		-w)
+			if [ "$#" -lt 2 ]; then
+				echo "kt-dev-shell: -w requires a value" >&2
+				echo "$usage" >&2
+				return 1
+			fi
+			workspace="$2"
+			shift 2
+			;;
+		-h | --help)
+			echo "$usage" >&2
+			return 0
+			;;
+		*)
+			echo "kt-dev-shell: unexpected argument: $1" >&2
+			echo "$usage" >&2
+			return 1
+			;;
+		esac
+	done
+
+	if [ -z "$project" ]; then
+		echo "$usage" >&2
+		return 1
+	fi
+	_karakuri_plain_name "compose project" "$project" "this name becomes the compose project name" || return 1
+
+	local dock
+	dock="$(_karakuri_tool dock.sh)" || return 1
+
+	local -a dock_argv
+	dock_argv=(-p "$project")
+	[ -z "$service" ] || dock_argv+=(-s "$service")
+	[ -z "$workspace" ] || dock_argv+=(-w "$workspace")
+
+	if ! "$dock" "${dock_argv[@]}" --secrets-ok; then
+		echo "kt-dev-shell: dev container for '${project}' is not running or has no secrets injected. Run 'kt-dev-up -p ${project}' (plus your usual -b/-H/-s), then try again" >&2
+		return 1
 	fi
 
 	"$dock" "${dock_argv[@]}"
@@ -616,10 +669,10 @@ karakuri-dock() {
 
 # --- host ------------------------------------------------------------------------
 
-# `-b` が必須なのは、この関数に compose プロジェクトが無く、`karakuri-dock` の
+# `-b` が必須なのは、この関数に compose プロジェクトが無く、`kt-dev-up` の
 # `-p` のような既定の供給元へ落ちる先が無いため。
-karakuri-run() {
-	local usage="Usage: karakuri-run -b <broker-key> [-e dev|prod] -- <cmd> [args...]"
+kt-run() {
+	local usage="Usage: kt-run -b <broker-key> [-e dev|prod] -- <cmd> [args...]"
 	local broker_key="" env_kind="dev"
 	local -a cmd_argv
 	cmd_argv=()
@@ -628,7 +681,7 @@ karakuri-run() {
 		case "$1" in
 		-b)
 			if [ "$#" -lt 2 ]; then
-				echo "karakuri-run: -b requires a value" >&2
+				echo "kt-run: -b requires a value" >&2
 				echo "$usage" >&2
 				return 1
 			fi
@@ -637,7 +690,7 @@ karakuri-run() {
 			;;
 		-e)
 			if [ "$#" -lt 2 ]; then
-				echo "karakuri-run: -e requires a value" >&2
+				echo "kt-run: -e requires a value" >&2
 				echo "$usage" >&2
 				return 1
 			fi
@@ -654,7 +707,7 @@ karakuri-run() {
 			return 0
 			;;
 		*)
-			echo "karakuri-run: unexpected argument before '--': $1 (pass the command after '--')" >&2
+			echo "kt-run: unexpected argument before '--': $1 (pass the command after '--')" >&2
 			echo "$usage" >&2
 			return 1
 			;;
@@ -667,21 +720,22 @@ karakuri-run() {
 	fi
 	_karakuri_plain_name "broker key" "$broker_key" || return 1
 	if [ "$broker_key" = "_common" ]; then
-		echo "karakuri-run: broker key '_common' is reserved — env/_common/dev already holds the personal secrets shared by every project, so using it as a project-specific key would read the same item twice" >&2
+		echo "kt-run: broker key '_common' is reserved — env/_common/dev already holds the personal secrets shared by every project, so using it as a project-specific key would read the same item twice" >&2
 		return 1
 	fi
 
 	case "$env_kind" in
 	dev | prod) ;;
 	*)
-		echo "karakuri-run: unknown -e '${env_kind}' (expected 'dev' or 'prod')" >&2
+		echo "kt-run: unknown -e '${env_kind}' (expected 'dev' or 'prod')" >&2
 		return 1
 		;;
 	esac
 
 	local host_run broker
 	host_run="$(_karakuri_tool host-run.sh)" || return 1
-	broker="$(karakuri-broker-command "$env_kind" "$broker_key")" || return 1
+	_karakuri_refuse_old_broker || return 1
+	broker="$(kt-broker-command "$env_kind" "$broker_key")" || return 1
 
 	local -a _karakuri_env
 	_karakuri_env=()
@@ -760,7 +814,7 @@ _karakuri_compose_for() {
 # COMPOSE_PROJECT_NAME をプロジェクトごとに振る理由: 指定しないと compose はファイル
 # の所在から名前を導く。単一ファイル運用ではどのプロジェクトの prod を起動しても
 # 同じ名前になり、ディレクトリ運用でも導かれるのは置き場所の名前であってプロジェ
-# クト名ではない。そうなると、起動済みコンテナを名前で引く操作（karakuri-prod-shell）
+# クト名ではない。そうなると、起動済みコンテナを名前で引く操作（kt-prod-shell）
 # が別プロジェクトのコンテナに一致する。入った先には別プロジェクトの鍵が注入済み
 # で、/src には別プロジェクトのコードが clone されている。
 _karakuri_prod_call() {
@@ -779,7 +833,8 @@ _karakuri_prod_call() {
 
 	local prod_run broker
 	prod_run="$(_karakuri_tool prod-run.sh)" || return 1
-	broker="$(karakuri-broker-command prod "$repo")" || return 1
+	_karakuri_refuse_old_broker || return 1
+	broker="$(kt-broker-command prod "$repo")" || return 1
 
 	local -a _karakuri_env
 	_karakuri_env=()
@@ -794,13 +849,13 @@ _karakuri_prod_call() {
 		"$prod_run" "$@"
 }
 
-# karakuri-prod-run <org/repo> <sha> <task> [task-args...]
+# kt-prod-run <org/repo> <sha> <task> [task-args...]
 #
 # /src は tmpfs で毎回 clone し直すため node_modules が存在せず、install を毎回
 # 連結する。省くには KARAKURI_PROD_INSTALL に空文字を設定する。
-karakuri-prod-run() {
+kt-prod-run() {
 	if [ "$#" -lt 3 ]; then
-		echo "Usage: karakuri-prod-run <org/repo> <40-char sha> <task> [task-args...]" >&2
+		echo "Usage: kt-prod-run <org/repo> <40-char sha> <task> [task-args...]" >&2
 		return 1
 	fi
 
@@ -834,7 +889,7 @@ karakuri-prod-run() {
 	_karakuri_prod_call "$spec" "$sha" sh -c "$script"
 }
 
-# karakuri-prod-base <org/repo> <sha> — 対話 prod 作業の土台を起動する。
+# kt-prod-up <org/repo> <sha> — 対話 prod 作業の土台を起動する。
 # 端末 2 枚の手順は host-tools/README.md「prod でコマンドを実行する」。
 #
 # 鍵の搬送路が stdin なので、`docker compose run` に対話 TTY は付けられず、
@@ -844,15 +899,15 @@ karakuri-prod-run() {
 # される。
 #
 # sleep に時間を切ってあるのは、止め忘れがそのまま放置されないようにするため。
-karakuri-prod-base() {
+kt-prod-up() {
 	if [ "$#" -ne 2 ]; then
-		echo "Usage: karakuri-prod-base <org/repo> <40-char sha>   (then: karakuri-prod-shell <repo> from another terminal)" >&2
+		echo "Usage: kt-prod-up <org/repo> <40-char sha>   (then: kt-prod-shell <repo> from another terminal)" >&2
 		return 1
 	fi
 	_karakuri_prod_call "$1" "$2" sleep 8h
 }
 
-# karakuri-prod-shell <repo> — 起動済みの土台へ入る。
+# kt-prod-shell <repo> — 起動済みの土台へ入る。
 #
 # 該当が 0 件でも複数件でも止めるのは、「とりあえず 1 つ選ぶ」だと選んだことが
 # 利用者に見えないまま別プロジェクトの prod へ入ってしまうため。入った先には別
@@ -865,9 +920,9 @@ karakuri-prod-base() {
 # らが渡っておらず、未設定のまま `ps` を打つと interpolation error になって、
 # コンテナが動いていても引けない。代わりに、compose 自身がコンテナへ付けるラベル
 # （`com.docker.compose.project` / `.service`）で `docker ps` を絞る。
-karakuri-prod-shell() {
+kt-prod-shell() {
 	if [ "$#" -ne 1 ]; then
-		echo "Usage: karakuri-prod-shell <repo>   (the same repo name you passed to karakuri-prod-base)" >&2
+		echo "Usage: kt-prod-shell <repo>   (the same repo name you passed to kt-prod-up)" >&2
 		return 1
 	fi
 
@@ -879,22 +934,22 @@ karakuri-prod-shell() {
 	cid="$(docker ps -q \
 		--filter "label=com.docker.compose.project=${project}" \
 		--filter "label=com.docker.compose.service=prod")" || {
-		echo "karakuri-prod-shell: 'docker ps' failed" >&2
+		echo "kt-prod-shell: 'docker ps' failed" >&2
 		return 1
 	}
 
 	if [ -z "$cid" ]; then
-		echo "karakuri-prod-shell: no running container for service 'prod' in compose project '${project}'. The base is not up — start it in another terminal with 'karakuri-prod-base <org>/${repo} <sha>' and wait for the clone to finish" >&2
+		echo "kt-prod-shell: no running container for service 'prod' in compose project '${project}'. The base is not up — start it in another terminal with 'kt-prod-up <org>/${repo} <sha>' and wait for the clone to finish" >&2
 		return 1
 	fi
 
 	if [ "$(printf '%s\n' "$cid" | wc -l)" -gt 1 ]; then
-		echo "karakuri-prod-shell: multiple containers match service 'prod' in compose project '${project}' — cannot decide which one to enter. Stop the extras (each base you start for '${repo}' adds one) and try again" >&2
+		echo "kt-prod-shell: multiple containers match service 'prod' in compose project '${project}' — cannot decide which one to enter. Stop the extras (each base you start for '${repo}' adds one) and try again" >&2
 		return 1
 	fi
 
 	# ここだけ `env MSYS_NO_PATHCONV=1` を前置きで残すのは、karakuri.sh が .zshrc /
-	# .bashrc から source される側で、export すると karakuri-prod-shell を抜けたあとも
+	# .bashrc から source される側で、export すると kt-prod-shell を抜けたあとも
 	# 利用者の対話シェルに残るため。Git Bash(MSYS2) は先頭が `/` の引数を Windows パス
 	# へ変換するので、これが無いと `-w /src` がコンテナ内に存在しないパスへ化ける。
 	env MSYS_NO_PATHCONV=1 docker exec -it -w /src "$cid" bash
@@ -902,7 +957,7 @@ karakuri-prod-shell() {
 
 # --- ヘルプ -----------------------------------------------------------------------
 
-# _karakuri_help_env <name> <必須/任意> <現在値> <説明> — karakuri-help の
+# _karakuri_help_env <name> <必須/任意> <現在値> <説明> — kt-help の
 # 環境変数 1 行を stdout に出す。
 _karakuri_help_env() {
 	printf '  %s (%s): %s\n' "$1" "$2" "${3:-(unset)}"
@@ -912,30 +967,32 @@ _karakuri_help_env() {
 # 現在値を出してよいのは、ここに出すのが bw の在処・org 名・compose ファイルの
 # 配置先で、どれも秘密ではないため。この関数が見るのは karakuri.sh 自身が読む
 # 環境変数だけである。
-karakuri-help() {
+kt-help() {
 	cat <<'FUNCS'
 karakuri.sh が提供する関数:
 
-  karakuri-port-forward <host>
+  kt-port-forward <host>
       port forwarding を張り直す
-  karakuri-loopback <install|add|remove|list> [args...]
+  kt-loopback <install|add|remove|list> [args...]
       /etc/hosts と loopback alias を設定する（alias は macOS のみ。この関数だけ sudo が要る）
-  karakuri-dock -p <compose-project> [-b <broker-key>] [-H <ssh-host>] [-s <service>] [-w <workspace>] [up]
-      dev container を使える状態にしてから入る（起動 → 未注入なら注入 → port forwarding → 対話シェル。up で入る手前で止まる）
+  kt-dev-up -p <compose-project> [-b <broker-key>] [-H <ssh-host>] [-s <service>]
+      dev container を使える状態にする（起動 → 未注入なら注入 → port forwarding）
+  kt-dev-shell -p <compose-project> [-s <service>] [-w <workspace>]
+      起動・注入済みの dev container へ入る（起動も注入もしない）
       ssh の ProxyCommand には dock.sh の絶対パスが要る（同じファイルの --stdio モード）
-  karakuri-run -b <broker-key> [-e dev|prod] -- <cmd> [args...]
+  kt-run -b <broker-key> [-e dev|prod] -- <cmd> [args...]
       ホストで実行するコマンドへ broker の鍵を渡す（既定は dev。項目の並びは既存の dev 注入・prod 起動と同一）
-  karakuri-prod-run <org/repo> <sha> <task> [task-args...]
+  kt-prod-run <org/repo> <sha> <task> [task-args...]
       install を挟んでタスクランナー経由で prod のタスクを実行する
-  karakuri-prod-base <org/repo> <sha>
-      対話 prod 作業の土台を起動する（前面で動かし、別端末から karakuri-prod-shell で入る）
-  karakuri-prod-shell <repo>
+  kt-prod-up <org/repo> <sha>
+      対話 prod 作業の土台を起動する（kt-dev-up と違い前面で動き続ける。別端末から kt-prod-shell で入る）
+  kt-prod-shell <repo>
       起動済みの土台へ入る
-  karakuri-broker-command <dev|prod> <project>
+  kt-broker-command <dev|prod> <project>
       broker 実行ファイルのパスを出す（差し替え点。既定は Bitwarden broker）
-  karakuri-broker-env <dev|prod> <project>
+  kt-broker-env <dev|prod> <project>
       broker へ渡す環境変数を出す（差し替え点）
-  karakuri-help
+  kt-help
       この一覧を出す
 
 FUNCS
@@ -979,3 +1036,21 @@ FUNCS
 
 	return 0
 }
+
+# --- 旧名 -------------------------------------------------------------------------
+# 新しい名前の別名として動かさないのは、動くと旧名が使われ続けるため。
+# broker の 2 つはここに定義しない（定義すると _karakuri_refuse_old_broker が
+# 利用者の再定義と区別できない）。
+_karakuri_renamed() {
+	echo "$1: this command was renamed. Use $2 instead" >&2
+	return 1
+}
+
+karakuri-dock() { _karakuri_renamed karakuri-dock "'kt-dev-up' (start) and then 'kt-dev-shell' (enter)"; }
+karakuri-prod-base() { _karakuri_renamed karakuri-prod-base "'kt-prod-up'"; }
+karakuri-prod-run() { _karakuri_renamed karakuri-prod-run "'kt-prod-run'"; }
+karakuri-prod-shell() { _karakuri_renamed karakuri-prod-shell "'kt-prod-shell'"; }
+karakuri-run() { _karakuri_renamed karakuri-run "'kt-run'"; }
+karakuri-port-forward() { _karakuri_renamed karakuri-port-forward "'kt-port-forward'"; }
+karakuri-loopback() { _karakuri_renamed karakuri-loopback "'kt-loopback'"; }
+karakuri-help() { _karakuri_renamed karakuri-help "'kt-help'"; }

@@ -437,7 +437,7 @@ run_case -p proj --stdio
 
 assert_rc_nonzero "--stdio does not start a stopped container"
 assert_stdout_empty "--stdio prints nothing on stdout when the container is stopped"
-assert_stderr_has "karakuri-dock -p proj up" "--stdio tells the caller to run karakuri-dock up on the host when stopped"
+assert_stderr_has "kt-dev-up -p proj" "--stdio tells the caller to run kt-dev-up on the host when stopped"
 assert_not_invoked "$FAKE_START_ARGV_FILE" "--stdio does not call docker start on a stopped container"
 assert_not_invoked "$FAKE_SECRETS_CHECK_ARGV_FILE" "--stdio does not check secrets on a stopped container"
 assert_not_invoked "$FAKE_EXEC_ARGV_FILE" "--stdio does not exec into a stopped container"
@@ -451,7 +451,7 @@ run_case -p proj --stdio
 
 assert_rc_eq 1 "--stdio exits 1 when secrets are not injected"
 assert_stdout_empty "--stdio prints nothing on stdout when it fails closed"
-assert_stderr_has "karakuri-dock -p proj up" "--stdio tells the caller to run karakuri-dock up on the host when secrets are missing"
+assert_stderr_has "kt-dev-up -p proj" "--stdio tells the caller to run kt-dev-up on the host when secrets are missing"
 assert_not_invoked "$FAKE_EXEC_ARGV_FILE" "--stdio does not exec sshd-inetd when secrets are missing"
 
 reset_env
@@ -555,7 +555,7 @@ run_case -p proj
 
 assert_rc_nonzero "the default mode does not start a stopped container"
 assert_stdout_empty "the default mode prints nothing on stdout when the container is stopped"
-assert_stderr_has "karakuri-dock -p proj up" "the default mode tells the caller to run karakuri-dock up on the host"
+assert_stderr_has "kt-dev-up -p proj" "the default mode tells the caller to run kt-dev-up on the host"
 assert_not_invoked "$FAKE_START_ARGV_FILE" "the default mode does not call docker start on a stopped container"
 assert_not_invoked "$FAKE_EXEC_ARGV_FILE" "the default mode does not exec into a stopped container"
 
