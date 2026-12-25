@@ -222,6 +222,8 @@ kt-dev-up -p <compose-project>              # 続けて鍵を注入する（普�
 
 作り直すと、コンテナの中で動いている作業は止まり、volume とワークスペースのどちらにも置いていないファイルは消える。
 
+Compose ファイルに `name:` が無いと project 名はディレクトリ名から決まるので、ワークスペースのディレクトリ名を変えると、旧コンテナが残り、`-p` に渡す値も変わりうる（`@devcontainers/cli` 0.93.0）。
+
 **保証**
 [`tests/dev-rebuild.test.sh`](./tests/dev-rebuild.test.sh)。
 named volume を消さないことは未検証の約束である（起源 `0095-dev-rebuild`）。
@@ -400,7 +402,7 @@ macOS 以外ではどのサブコマンドも何もせず 0 で終わる。
 `host-tools-v*` のタグを打つ。
 
 ```sh
-git tag host-tools-v1.0.0 && git push origin host-tools-v1.0.0
+git tag host-tools-v<new> && git push origin host-tools-v<new>
 ```
 
 このタグはどのワークフローのトリガにも一致しないので CI は動かず、リポジトリのある時点に名前が付くだけである。
