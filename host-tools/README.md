@@ -165,10 +165,6 @@ VS Code の拡張だけで開発する場合も、`kt-dev-up` を使うなら要
 npm install -g --ignore-scripts @devcontainers/cli@0.93.0
 ```
 
-パッケージ名は `@devcontainers/cli` である。名前の似た別のパッケージを入れない。
-
-Windows の `ssh <host> bash -lc` の経路では、`devcontainer` と `node` が login shell の PATH に要る。
-
 ### dev container に入る
 
 **何のために**

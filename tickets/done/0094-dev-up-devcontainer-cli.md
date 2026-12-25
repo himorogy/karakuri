@@ -1,5 +1,5 @@
 ---
-status: open
+status: close
 type: fix
 base: main
 targets:
@@ -79,9 +79,9 @@ CLI は結果の JSON を stdout に出すので、stderr へ逃がして `--ens
 
 ### 文書
 
-- 必要なツールに devcontainer CLI を加え、推奨の導入コマンドとして `npm install -g --ignore-scripts @devcontainers/cli@0.93.0` を示す。必要な Node は 22.12 以上（同版の `package.json` の `engines`）。名前の似た別のパッケージを入れないよう、正しい名前が `@devcontainers/cli` であることを書く
+- 必要なツールに devcontainer CLI を加え、推奨の導入コマンドとして `npm install -g --ignore-scripts @devcontainers/cli@0.93.0` を示す。必要な Node は 22.12 以上（同版の `package.json` の `engines`）
 - 上の「責務の境界」を `host-tools/README.md` に書く
-- VS Code だけを使う利用者にも、`kt-dev-up` には CLI が要ることを書く。Windows の `ssh <host> bash -lc` の経路では、login shell の PATH に `devcontainer` と `node` が要ることも書く
+- VS Code だけを使う利用者にも、`kt-dev-up` には CLI が要ることを書く
 - `postStartCommand` は secret の注入より前に走ることを書く。secret が要る項目を置くと、そこで失敗して注入へ進めない
 - firewall はプロジェクトの `postStartCommand` が適用するので、雛形の行を消さないことを書く。オブジェクト形式は項目が並行に走るので、firewall より後に走らせたいものは同じ項目の中で `&&` でつなぐことも書く
 - `postStartCommand` の変更は、コンテナを作り直すまで反映されないことを書く

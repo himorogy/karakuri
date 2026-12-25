@@ -77,7 +77,6 @@ function dev-shell() {
   - sudo のパスワードを聞かれる
 - devcontainer CLI を導入する（Node 22.12 以上が要る。VSCode の拡張だけを使う場合も `kt-dev-up` には要る）
   - `npm install -g --ignore-scripts @devcontainers/cli@0.93.0`
-  - パッケージ名は `@devcontainers/cli`。名前の似た別のパッケージを入れない
 
 
 ### A-3. SSH 接続用鍵ペアの作成
