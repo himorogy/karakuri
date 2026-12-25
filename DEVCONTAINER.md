@@ -64,10 +64,10 @@ xattr -d com.apple.quarantine ~/.dev-broker/bw
 export KARAKURI_BW_BIN="$HOME/.dev-broker/bw"
 . ~/.config/karakuri/host-tools/karakuri.sh
 
-function dock-up() {
+function dev-up() {
   kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1" "${@:2}"
 }
-function dock-shell() {
+function dev-shell() {
   kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"
 }
 ```
@@ -152,8 +152,8 @@ GH_TOKEN=<個人の GH_TOKEN> # 必須：本レポジトリに限定した Fine-
 
 ### B-4. コンテナの立ち上げ
 
-- Terminal で開発を行う場合: `dock-up <project>` でコンテナを立ち上げてから `dock-shell <project>` で入る
-- VSCode / Orca ADE で開発を行う場合: `dock-up <project>` でコンテナを立ち上げてから接続する
+- Terminal で開発を行う場合: `dev-up <project>` でコンテナを立ち上げてから `dev-shell <project>` で入る
+- VSCode / Orca ADE で開発を行う場合: `dev-up <project>` でコンテナを立ち上げてから接続する
 
 いずれも bitwarden のパスワードを入力するとコンテナが立ち上がります。
 

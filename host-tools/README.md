@@ -112,8 +112,8 @@ alias prod-shell='kt-prod-shell'
 compose project 名・broker アイテムキー・ssh Host 別名・workspace を引数で受け取るだけで `<project>-dev` のような規約を組み立てないので、引数をそのまま渡す口しか持たない alias では足りない。
 
 ```sh
-dock-up() { kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1-dev" "${@:2}"; }
-dock-shell() { kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"; }
+dev-up() { kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1-dev" "${@:2}"; }
+dev-shell() { kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"; }
 ```
 
 これを配布物に入れないのは、汎用的な名前を利用者のシェルへ勝手に持ち込まないためである。

@@ -156,18 +156,18 @@ dev 鍵（`DOTENV_PRIVATE_KEY_LOCAL` / `_DEVELOPMENT`、dev 用の fine-scoped G
 
    コンテナ内のサービスへホストのブラウザから到達するには、続けて `kt-port-forward devc-app-dev` で port forwarding を張る（VS Code の自動転送を使う場合は不要）。引数は `~/.ssh/config` の `Host devc-app-dev` と同じ、完全な ssh Host 名を渡す（`kt-port-forward` は受け取った名前をそのまま ssh host として使うだけで、compose project 名からの組み立てはしない）。初回だけ `~/.ssh/config` の設定が要り、macOS では loopback エイリアスの用意（`kt-loopback install` を 1 回、プロジェクトごとに `kt-loopback add <addr> <hostname>`）も要る。
 
-   ターミナルからコンテナへ入るのは `kt-dev-shell`。`kt-dev-up` も `kt-dev-shell` も、compose project 名などの値を引数で受け取るだけで `<project>-dev` のような規約は組み立てないため、その組み立ては利用者側の起動と入室の 2 つの短い関数に任せる（karakuri の配布物には `dock-up` / `dock-shell` のような名前の関数は含めない）。`~/.zshrc` あるいは `~/.bash_profile` に置く:
+   ターミナルからコンテナへ入るのは `kt-dev-shell`。`kt-dev-up` も `kt-dev-shell` も、compose project 名などの値を引数で受け取るだけで `<project>-dev` のような規約は組み立てないため、その組み立ては利用者側の起動と入室の 2 つの短い関数に任せる（karakuri の配布物には `dev-up` / `dev-shell` のような名前の関数は含めない）。`~/.zshrc` あるいは `~/.bash_profile` に置く:
 
    ```sh
-   dock-up() { kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1-dev" "${@:2}"; }
-   dock-shell() { kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"; }
+   dev-up() { kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1-dev" "${@:2}"; }
+   dev-shell() { kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"; }
    ```
 
    bash（`~/.bash_profile`）に貼る場合、閉じ括弧の前の `;` は省略できない（zsh は省略できる。この違いを踏んで `syntax error: unexpected end of file` を実機で踏んだ）。
 
    `-p` と `-b` と `-H` は別物。`-p` は compose project 名（`<project>-dev`）、`-b` は broker アイテムキー（素のプロジェクト名。`kt-dev-up` が注入時に引くのと同じ `env/<project>/...`）、`-H` は完全な ssh Host 名（省略時は `-p` の値。`~/.ssh/config` の Host 別名を compose project 名と別にしたい場合に指定する。`devc-` のような接頭辞は補われないので、渡すのは `~/.ssh/config` に書いた Host 名そのもの）で、`kt-dev-up` はどれも一方から他方を組み立てない。
 
-   `dock-up app` で「起動 → 未注入なら注入 → port forwarding」まで済ませ、`dock-shell app` で対話シェルに入る。`dock-shell` は起動も注入もしないので、停止中や未注入のコンテナには `dock-up` を先に打つ。port forwarding の手順は [PORT-FORWARDING.md](../images/devcontainer-base/PORT-FORWARDING.md)
+   `dev-up app` で「起動 → 未注入なら注入 → port forwarding」まで済ませ、`dev-shell app` で対話シェルに入る。`dev-shell` は起動も注入もしないので、停止中や未注入のコンテナには `dev-up` を先に打つ。port forwarding の手順は [PORT-FORWARDING.md](../images/devcontainer-base/PORT-FORWARDING.md)
 
    注入した鍵を npm scripts から使うツール（dotenvx / wrangler / gh）は、scripts 内では **`_` 付きの名前**で書く。pnpm/npm は scripts 実行時に `node_modules/.bin` を PATH 先頭へ差し込むため、素の名前はプロジェクトローカルのバイナリに解決されて shim（鍵注入）が迂回される。`_dotenvx` 等はコンテナ側が用意する明示呼び名で、鍵を注入したうえでローカル版（あればそれ、なければイメージ同梱版）を実行する:
 

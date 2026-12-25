@@ -66,7 +66,7 @@ Host devc-*
 
 上の雛形では、`Host` の別名（`devc-<your-project>-dev`）と `HostName`（= dock.sh へ渡る compose project 名そのもの、`<your-project>-dev`）は `devc-` の分だけ異なります。`kt-dev-up` は `-H` を省略すると `-p` に渡した値をそのまま ssh Host として使うため、この雛形のままでは `-H` を省略できません。省略すると `ssh -G <your-project>-dev` を引いてしまい、`Host devc-<your-project>-dev` のブロックに当たらず、「転送を持たないホスト」として port forwarding が飛ばされます。
 
-雛形どおりに使うときは、`kt-dev-up -p <compose-project> -H devc-<compose-project>` のように `-H` へ別名をそのまま渡してください（[example/README.md](../../example/README.md) の `dock-up` 関数はこの形です）。`-H` は `-p` から独立に指定でき、`ssh -G` の検査・`kt-port-forward` の呼び出し先の両方に使われます。渡す値は完全な ssh Host 名です（`kt-dev-up` / `kt-port-forward` は `devc-` のような接頭辞を補いません）。
+雛形どおりに使うときは、`kt-dev-up -p <compose-project> -H devc-<compose-project>` のように `-H` へ別名をそのまま渡してください（[example/README.md](../../example/README.md) の `dev-up` 関数はこの形です）。`-H` は `-p` から独立に指定でき、`ssh -G` の検査・`kt-port-forward` の呼び出し先の両方に使われます。渡す値は完全な ssh Host 名です（`kt-dev-up` / `kt-port-forward` は `devc-` のような接頭辞を補いません）。
 
 `-H` を省略できるのは、別名を `-p` の値と完全に一致させた場合だけです。その場合、別名は `devc-` で始まらなくなるため上の `Host devc-*` のワイルドカードには当たらず、その Host 専用の `ProxyCommand` ブロックを別に書く必要があります（下の `Host devc-<your-alias>` の例を参照）。
 
