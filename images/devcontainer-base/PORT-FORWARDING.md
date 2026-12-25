@@ -64,13 +64,13 @@ Host devc-*
   UserKnownHostsFile /dev/null
 ```
 
-上の雛形では、`Host` の別名（`devc-<your-project>-dev`）と `HostName`（= dock.sh へ渡る compose project 名そのもの、`<your-project>-dev`）は `devc-` の分だけ異なります。`karakuri-dock` は `-H` を省略すると `-p` に渡した値をそのまま ssh Host として使うため、この雛形のままでは `-H` を省略できません。省略すると `ssh -G <your-project>-dev` を引いてしまい、`Host devc-<your-project>-dev` のブロックに当たらず、「転送を持たないホスト」として port forwarding が飛ばされます。
+上の雛形では、`Host` の別名（`devc-<your-project>-dev`）と `HostName`（= dock.sh へ渡る compose project 名そのもの、`<your-project>-dev`）は `devc-` の分だけ異なります。`kt-dev-up` は `-H` を省略すると `-p` に渡した値をそのまま ssh Host として使うため、この雛形のままでは `-H` を省略できません。省略すると `ssh -G <your-project>-dev` を引いてしまい、`Host devc-<your-project>-dev` のブロックに当たらず、「転送を持たないホスト」として port forwarding が飛ばされます。
 
-雛形どおりに使うときは、`karakuri-dock -p <compose-project> -H devc-<compose-project>` のように `-H` へ別名をそのまま渡してください（[example/README.md](../../example/README.md) の `dock` 関数はこの形です）。`-H` は `-p` から独立に指定でき、`ssh -G` の検査・`karakuri-port-forward` の呼び出し先の両方に使われます。渡す値は完全な ssh Host 名です（`karakuri-dock` / `karakuri-port-forward` は `devc-` のような接頭辞を補いません）。
+雛形どおりに使うときは、`kt-dev-up -p <compose-project> -H devc-<compose-project>` のように `-H` へ別名をそのまま渡してください（[example/README.md](../../example/README.md) の `dev-up` 関数はこの形です）。`-H` は `-p` から独立に指定でき、`ssh -G` の検査・`kt-port-forward` の呼び出し先の両方に使われます。渡す値は完全な ssh Host 名です（`kt-dev-up` / `kt-port-forward` は `devc-` のような接頭辞を補いません）。
 
 `-H` を省略できるのは、別名を `-p` の値と完全に一致させた場合だけです。その場合、別名は `devc-` で始まらなくなるため上の `Host devc-*` のワイルドカードには当たらず、その Host 専用の `ProxyCommand` ブロックを別に書く必要があります（下の `Host devc-<your-alias>` の例を参照）。
 
-接続は `ssh devc-<your-project>-dev` です。転送を張り直すときは `karakuri-port-forward devc-<your-project>-dev` を使います（古い master を落としてから繋ぎ直します）。
+接続は `ssh devc-<your-project>-dev` です。転送を張り直すときは `kt-port-forward devc-<your-project>-dev` を使います（古い master を落としてから繋ぎ直します）。
 
 上の `Host devc-*` とワイルドカード `%h` の組み合わせは、別名を `HostName`（compose project 名）と揃える運用が前提です。別名を自由にしつつ `HostName` を compose project 名から切り離したい場合、`ProxyCommand` の `-p` へ compose project 名をリテラルで書けば `%h` の結合が外れます。このブロックは既存の `Host devc-*`（上の設定例）より前に置いてください。ssh は各キーで最初に見つかった指定が勝つため、後ろに置くと `devc-*` の `ProxyCommand ... -p %h` が勝ち、`dock.sh` が `devc-<your-alias>` という誤った project 名で呼ばれます。
 
@@ -95,7 +95,7 @@ Host devc-<your-alias>
 
 `ProxyCommand` のパスは、ホスト側ツール一式を clone した場所に合わせてください。上の例は `karakuri.sh` を `~/.config/karakuri/.../host-tools/karakuri.sh` から source する場合の隣です。入手方法は [host-tools/README.md](../../host-tools/README.md) を参照してください。
 
-**ここに `karakuri-dock` とは書けません。** `ssh` は `ProxyCommand` を `/bin/sh -c` で起動するため、`karakuri.sh` が `source` で定義した関数はそこから見えません。同じ `dock.sh` の対話シェル側は `karakuri-dock -p <compose-project> [-b <broker-key>]` で呼べますが（利用者側に置く短い `dock` 関数の作り方は [example/README.md](../../example/README.md) の「dev の起動」を参照）、`ProxyCommand` は関数を経由できません。
+**ここに `kt-dev-shell` とは書けません。** `ssh` は `ProxyCommand` を `/bin/sh -c` で起動するため、`karakuri.sh` が `source` で定義した関数はそこから見えません。同じ `dock.sh` の対話シェル側は `kt-dev-shell -p <compose-project>` で呼べますが（起動と注入は `kt-dev-up`。利用者側に置く短い関数の作り方は [example/README.md](../../example/README.md) の「dev の起動」を参照）、`ProxyCommand` は関数を経由できません。
 
 `dock.sh` は実行ファイルなので、`host-tools` を `PATH` に入れていれば `ProxyCommand dock.sh -p %h --stdio` とも書けます。ただし `ssh` を起動する側の環境の `PATH` に依存します（対話シェルから打つ分には効きますが、GUI アプリや別ツールが `ssh` を起動する経路では違う `PATH` になります）。**絶対パスを勧めます。**
 
@@ -113,18 +113,18 @@ Host devc-<your-alias>
 
 プロジェクトごとに別の loopback アドレス（`127.0.1.2` など）を割り当てれば、**プロジェクト間でポート番号を使い回せます**。どのアドレスをどのプロジェクトに割り当てるかは各自で決めてください。`127.0.1.x` を dev container 用、`127.0.2.x` を別マシンへの SSH 用、といった分け方もできます。ツール側は範囲を固定していません（`127.0.0.0/8` であることだけを検査します）。
 
-macOS では、`127.0.0.1` 以外の loopback アドレスは `ifconfig lo0 alias` で明示的に有効化しないと bind できません。しかも設定は再起動で消えます。`karakuri-loopback` がこの 2 つ（起動時の再適用と `/etc/hosts` への登録）をまとめて面倒を見ます。
+macOS では、`127.0.0.1` 以外の loopback アドレスは `ifconfig lo0 alias` で明示的に有効化しないと bind できません。しかも設定は再起動で消えます。`kt-loopback` がこの 2 つ（起動時の再適用と `/etc/hosts` への登録）をまとめて面倒を見ます。
 
 初回に 1 回だけ、LaunchDaemon を入れます。
 
 ```sh
-karakuri-loopback install
+kt-loopback install
 ```
 
 以後、プロジェクトを追加するたびに 1 行です。
 
 ```sh
-karakuri-loopback add 127.0.1.1 <your-project-hostname>
+kt-loopback add 127.0.1.1 <your-project-hostname>
 ```
 
 これで次の 3 つが揃います。
@@ -133,15 +133,15 @@ karakuri-loopback add 127.0.1.1 <your-project-hostname>
 - その場で `ifconfig lo0 alias` も実行されるので、再起動を待たずに使える
 - `/etc/hosts` の管理ブロック（`# BEGIN karakuri (managed)` ～ `# END karakuri`）にホスト名が登録される
 
-現状は `karakuri-loopback list` で確認できます。設定ファイル・`lo0` の実際の状態・`/etc/hosts` の 3 つを並べて出すので、「`/etc/hosts` には書いたが alias を張り忘れている」といったズレがその場で分かります。
+現状は `kt-loopback list` で確認できます。設定ファイル・`lo0` の実際の状態・`/etc/hosts` の 3 つを並べて出すので、「`/etc/hosts` には書いたが alias を張り忘れている」といったズレがその場で分かります。
 
-`karakuri-loopback` は `sudo` を要求します（LaunchDaemon の配置と `/etc/hosts` の編集のため）。`karakuri.sh` が提供する関数のうち、特権が要るのはこれだけです。日常的に打つ `karakuri-port-forward` は `sudo` を必要としません。
+`kt-loopback` は `sudo` を要求します（LaunchDaemon の配置と `/etc/hosts` の編集のため）。`karakuri.sh` が提供する関数のうち、特権が要るのはこれだけです。日常的に打つ `kt-port-forward` は `sudo` を必要としません。
 
-このツールは macOS 専用です。対応 OS は macOS と Windows(Git Bash) の 2 つで、Windows では `karakuri-loopback` は何も変更せずに終了します（その旨を示す 1 行を出すだけです）。Windows は `127.0.0.0/8` を最初から bind でき、Git Bash の `/etc/hosts` は Windows の名前解決に使われないため、そもそも設定する対象がありません。
+このツールは macOS 専用です。対応 OS は macOS と Windows(Git Bash) の 2 つで、Windows では `kt-loopback` は何も変更せずに終了します（その旨を示す 1 行を出すだけです）。Windows は `127.0.0.0/8` を最初から bind でき、Git Bash の `/etc/hosts` は Windows の名前解決に使われないため、そもそも設定する対象がありません。
 
 Windows で名前を引きたい場合は、Git Bash の `/etc/hosts` ではなく `C:\Windows\System32\drivers\etc\hosts` を管理者権限で編集してください。`127.0.0.0/8` 全体を最初から bind できるので、macOS のような alias の段は不要で、`127.0.0.1 <name>` の 1 行を足すだけで足ります。反映されないときは `ipconfig /flushdns` を試してください。
 
-`/etc/hosts` は Docker Desktop など他のツールも触るファイルです。`karakuri-loopback` はマーカーで囲んだ管理ブロックの中だけを書き換え、その外には触れません。編集前に `/etc/hosts.karakuri.bak` へ退避します。
+`/etc/hosts` は Docker Desktop など他のツールも触るファイルです。`kt-loopback` はマーカーで囲んだ管理ブロックの中だけを書き換え、その外には触れません。編集前に `/etc/hosts.karakuri.bak` へ退避します。
 
 ### 仕組み
 
@@ -161,7 +161,7 @@ listen ソケットを持たない経路なので、egress-guard の `firewall.j
 
 上の設定例に `StrictHostKeyChecking no` を入れているのはこのためです。通常は勧められない設定ですが、ここではトランスポートが `docker exec` のローカルパイプで、そもそもネットワーク経路が存在しません。接続先のすり替えには Docker へのアクセス権が必要で、それを持たれた時点でホスト鍵検証の有無は結果を変えません。
 
-### 公開鍵は karakuri-dock up で注入する
+### 公開鍵は kt-dev-up で注入する
 
 公開鍵はイメージに焼けません（個人の鍵であり、全利用者共通の base に置くものではありません）。sshd は認可鍵を次の 2 か所から読みます（イメージの sshd_config で設定済み）。
 
@@ -169,15 +169,15 @@ listen ソケットを持たない経路なので、egress-guard の `firewall.j
 AuthorizedKeysFile /run/secrets/SSH_AUTHORIZED_KEYS .ssh/authorized_keys
 ```
 
-標準の経路は 1 つ目です。broker の個人アイテムに `SSH_AUTHORIZED_KEYS` キーとして公開鍵を持たせれば、GH_TOKEN 等の secret と同じ `karakuri-dock up` 1 回で注入されます。専用の注入スクリプトは要りません。具体的な手順 — アイテムの命名（全プロジェクト共通の個人アイテム `env/_common/dev`）・値の形式・`BROKER_BW_ITEM` のマージ順 — は [example/README.md](../../example/README.md) の「dev の起動」を参照してください。
+標準の経路は 1 つ目です。broker の個人アイテムに `SSH_AUTHORIZED_KEYS` キーとして公開鍵を持たせれば、GH_TOKEN 等の secret と同じ `kt-dev-up` 1 回で注入されます。専用の注入スクリプトは要りません。具体的な手順 — アイテムの命名（全プロジェクト共通の個人アイテム `env/_common/dev`）・値の形式・`BROKER_BW_ITEM` のマージ順 — は [example/README.md](../../example/README.md) の「dev の起動」を参照してください。
 
-公開鍵は秘密情報ではありません。broker に載せるのは秘匿のためではなく、搬送と再注入のタイミング規律を secret と 1 本にまとめるためです。tmpfs なのでコンテナ停止で消えますが、消える条件も再注入の作法も secret と同じで、覚えることが増えません。`karakuri-dock up` を忘れると git 認証も同時に失敗するため、SSH だけが静かに壊れることもありません。
+公開鍵は秘密情報ではありません。broker に載せるのは秘匿のためではなく、搬送と再注入のタイミング規律を secret と 1 本にまとめるためです。tmpfs なのでコンテナ停止で消えますが、消える条件も再注入の作法も secret と同じで、覚えることが増えません。`kt-dev-up` を忘れると git 認証も同時に失敗するため、SSH だけが静かに壊れることもありません。
 
 2 つ目の `~/.ssh/authorized_keys` は、broker を使わない導入形態（devcontainer-base を別の注入手段と組み合わせる場合）向けに残してあります。こちらはコンテナを作り直すと消えるため、都度の再投入が必要です。
 
 ## mac から Windows 上のコンテナへ入る（1 ホップ）
 
-devcontainer が Windows の docker で動いている場合も、上の `ProxyCommand` を入れ子にするだけで mac から直接コンテナへ ssh が張れます。Windows 側に loopback エイリアスも `karakuri-port-forward` も要りません。
+devcontainer が Windows の docker で動いている場合も、上の `ProxyCommand` を入れ子にするだけで mac から直接コンテナへ ssh が張れます。Windows 側に loopback エイリアスも `kt-port-forward` も要りません。
 
 ```
 Host devc-win-<your-project>
@@ -195,37 +195,37 @@ Host devc-win-<your-project>
 
 接続を張るのは常に mac（外側）で、コンテナ側から穴を開けません。コンテナ起点の `ssh -R` は egress-guard の allowlist に載っていない宛先へは通らないため成立せず、通すには宛先を明示的に許可することになります。
 
-### 転送は `karakuri-port-forward` で別に張る
+### 転送は `kt-port-forward` で別に張る
 
 上の設定例をそのまま `ssh devc-win-<your-project>` で対話接続すると、`LocalForward` を持つのも入るのも同じ ssh セッションになります。転送先の dev サーバが落ちたときに出る `connect_to localhost port <port>: failed.`（後述「よく出るエラー」の同名の節参照）が、通常経路のようにログファイルへ逃げず、作業中の端末そのものへ出続けます。転送自体は壊れておらず実害はありませんが、作業を邪魔します。
 
-通常経路（mac 上のコンテナ）でこれが起きないのは、`karakuri-dock` が転送を `karakuri-port-forward` 経由で張り（`ssh -fN` の stderr がログファイルへ逃げる）、作業する端末は `docker exec -it zsh` で別プロセスになっているからです。1 ホップ経路には `docker exec` に相当する分離が無いので、接続前に転送だけを別セッションで張っておく必要があります。
+通常経路（mac 上のコンテナ）でこれが起きないのは、`kt-dev-up` が転送を `kt-port-forward` 経由で張り（`ssh -fN` の stderr がログファイルへ逃げる）、作業する端末は `kt-dev-shell` の `docker exec -it zsh` で別プロセスになっているからです。1 ホップ経路には `docker exec` に相当する分離が無いので、接続前に転送だけを別セッションで張っておく必要があります。
 
 ```sh
-karakuri-port-forward devc-win-<your-project>   # master を張る（ログは port-forward-devc-win-<your-project>.log）
+kt-port-forward devc-win-<your-project>   # master を張る（ログは port-forward-devc-win-<your-project>.log）
 ssh devc-win-<your-project>                     # 既存の master に相乗りして入る
 ```
 
-`karakuri-port-forward` は渡した名前をそのまま ssh へ渡すので、`devc-win-<your-project>` もそのまま渡せます。新しい仕組みは要りません。
+`kt-port-forward` は渡した名前をそのまま ssh へ渡すので、`devc-win-<your-project>` もそのまま渡せます。新しい仕組みは要りません。
 
-secret の注入は Windows 側で行います。`karakuri-dock up` は broker をコンテナから到達不能な場所に置くためにホスト側で実行する設計であり、コンテナが Windows 上の docker で動く以上、注入できるのは Windows ホストだけです。mac から接続する前に、Windows 側で次を実行して注入を済ませてください。
+secret の注入は Windows 側で行います。`kt-dev-up` は broker をコンテナから到達不能な場所に置くためにホスト側で実行する設計であり、コンテナが Windows 上の docker で動く以上、注入できるのは Windows ホストだけです。mac から接続する前に、Windows 側で次を実行して注入を済ませてください。
 
 ```
-karakuri-dock -p <your-project>-dev -b <your-project> up
+kt-dev-up -p <your-project>-dev -b <your-project>
 ```
 
 `--stdio` は未注入なら fail closed で終了するため、これを忘れると mac 側には「secret が無い」という明示的なエラーが返ります。
 
-`karakuri-dock` は `up` の内部に転送を張る段を持ちますが、それは実行ホスト（Windows）の `~/.ssh/config` を見て Windows 側から張るものです。上の 2 行の手順で mac 側に別セッションを立てているのはこれとは別物で、mac のブラウザからコンテナへ届く転送は mac の ssh が張ります。Windows 側でその名前（`-H` 省略時は `<your-project>-dev`）に `LocalForward` が無ければ「転送を持たないホスト」として飛ばされ、その旨の 1 行が出ます。`-H` を渡しても実行ホストは変わらないため、Windows 側で `-H` に mac の Host 別名を渡しても、`ssh -G` を評価するのも `ssh -fN` を打つのも Windows のままです。
+`kt-dev-up` は内部に転送を張る段を持ちますが、それは実行ホスト（Windows）の `~/.ssh/config` を見て Windows 側から張るものです。上の 2 行の手順で mac 側に別セッションを立てているのはこれとは別物で、mac のブラウザからコンテナへ届く転送は mac の ssh が張ります。Windows 側でその名前（`-H` 省略時は `<your-project>-dev`）に `LocalForward` が無ければ「転送を持たないホスト」として飛ばされ、その旨の 1 行が出ます。`-H` を渡しても実行ホストは変わらないため、Windows 側で `-H` に mac の Host 別名を渡しても、`ssh -G` を評価するのも `ssh -fN` を打つのも Windows のままです。
 
-`ProxyCommand` の中で注入は代行できません。`ssh <windows-host> 'karakuri-dock -p <your-project>-dev -b <your-project> up && dock.sh ... --stdio'` の形は、`up` の出力が `ProxyCommand` の stdout に混ざって SSH トランスポートを壊すことと、注入が求める認可（パスワード / 生体認証）に非対話の `ProxyCommand` が応答できないことの 2 つで成立しません。
+`ProxyCommand` の中で注入は代行できません。`ssh <windows-host> 'kt-dev-up -p <your-project>-dev -b <your-project> && dock.sh ... --stdio'` の形は、`kt-dev-up` の出力が `ProxyCommand` の stdout に混ざって SSH トランスポートを壊すことと、注入が求める認可（パスワード / 生体認証）に非対話の `ProxyCommand` が応答できないことの 2 つで成立しません。
 
 2 段を 1 コマンドにまとめたい場合は、mac 側に注入 → 転送 → 接続を並べる薄い関数を置いてください。
 
 ```sh
 win-dock() {
-  ssh <windows-host> "bash -lc 'karakuri-dock -p $1-dev -b $1 up'" || return 1
-  if karakuri-port-forward "devc-win-$1"; then
+  ssh <windows-host> "bash -lc 'kt-dev-up -p $1-dev -b $1'" || return 1
+  if kt-port-forward "devc-win-$1"; then
     ssh "devc-win-$1"
   else
     echo "win-dock: port forwarding failed — entering without it" >&2
@@ -234,9 +234,9 @@ win-dock() {
 }
 ```
 
-`dock.sh` と `karakuri-dock` では、リモートでの呼び出し方が非対称です。`dock.sh` は実行ファイルの絶対パス指定なので `ssh <windows-host> <dock.sh の絶対パス> ...` とそのまま書けますが、`karakuri-dock` は `karakuri.sh` が `source` で定義する関数なので、`ssh <host> <command>` の非対話・非ログイン経路には存在しません。`bash -lc '...'` を 1 つの引数としてリモートへ渡し（上の例のようにクォートを 2 段重ねます）、login shell として `~/.bash_profile`（[host-tools/README.md](../../host-tools/README.md) 参照）を読ませて関数を見えるようにする必要があります（実機で確認済み）。この形はリモート側のシェルが単引用符を剥がすことに依存する二段構えで、実測した環境は Windows の OpenSSH の `DefaultShell` に Git Bash の `bash.exe` が設定されたものです。
+`dock.sh` と `kt-dev-up` では、リモートでの呼び出し方が非対称です。`dock.sh` は実行ファイルの絶対パス指定なので `ssh <windows-host> <dock.sh の絶対パス> ...` とそのまま書けますが、`kt-dev-up` は `karakuri.sh` が `source` で定義する関数なので、`ssh <host> <command>` の非対話・非ログイン経路には存在しません。`bash -lc '...'` を 1 つの引数としてリモートへ渡し（上の例のようにクォートを 2 段重ねます）、login shell として `~/.bash_profile`（[host-tools/README.md](../../host-tools/README.md) 参照）を読ませて関数を見えるようにする必要があります（実機で確認済み）。この形はリモート側のシェルが単引用符を剥がすことに依存する二段構えで、実測した環境は Windows の OpenSSH の `DefaultShell` に Git Bash の `bash.exe` が設定されたものです。
 
-転送が張れないときに「警告に留めて入る」が単純には成立しない点に注意してください。上の設定は `ExitOnForwardFailure yes` を持つため、転送先のポートが bind できない状態では `ssh devc-win-<your-project>` そのものが `Could not request local forwarding.` で失敗し、**入れません**。`karakuri-dock` 本体（`docker exec` で入る通常経路）が転送の失敗を警告に留められるのは、入る経路と転送が別プロセスだからです。1 ホップ経路は同じ ssh セッションなのでこの前提が無く、入る側だけを通すには `-o ClearAllForwardings=yes` で転送を外して繋ぎ直す必要があります。`win-dock` はこれを行っています。`ExitOnForwardFailure` を `no` に緩めて済ませないでください——それを外すと `karakuri-port-forward` が転送の失敗を検出できなくなります（転送が無いまま master だけ残り、成功したように見えます）。この関数は規約の吸収と同じ扱いで利用者側に置くもので、karakuri の配布物には入りません。
+転送が張れないときに「警告に留めて入る」が単純には成立しない点に注意してください。上の設定は `ExitOnForwardFailure yes` を持つため、転送先のポートが bind できない状態では `ssh devc-win-<your-project>` そのものが `Could not request local forwarding.` で失敗し、**入れません**。通常経路で転送が張れなくても入れる（`kt-dev-up` は非ゼロで終わりますが、起動と注入は済んでいるので `kt-dev-shell` で入れます）のは、`docker exec` で入る経路と転送が別プロセスだからです。1 ホップ経路は同じ ssh セッションなのでこの前提が無く、入る側だけを通すには `-o ClearAllForwardings=yes` で転送を外して繋ぎ直す必要があります。`win-dock` はこれを行っています。`ExitOnForwardFailure` を `no` に緩めて済ませないでください——それを外すと `kt-port-forward` が転送の失敗を検出できなくなります（転送が無いまま master だけ残り、成功したように見えます）。この関数は規約の吸収と同じ扱いで利用者側に置くもので、karakuri の配布物には入りません。
 
 ### 作業ディレクトリを固定する
 
@@ -244,7 +244,7 @@ win-dock() {
 
 固定したい場合は、`win-dock` の接続段——通常の `ssh "devc-win-$1"`（`if` 側）と、転送が失敗したときのフォールバック `ssh -o ClearAllForwardings=yes "devc-win-$1"`（`else` 側）——の両方に `-o RequestTTY=yes -o RemoteCommand="cd <workspace> && exec zsh -l"` を渡してください。片方だけに付けると、転送が失敗した回だけ作業ディレクトリが home に戻ります。
 
-`~/.ssh/config` の `Host` ブロックに `RemoteCommand` を書く形は勧めません。その Host では `ssh <host> <command>` と `sftp` が `Cannot execute command-line and remote command.` で失敗します（OpenSSH 9.2p1 での実測では、`karakuri-port-forward` の `ssh -fN` は `-N` がセッションチャネルを開かないため影響を受けず、`scp` は自身で `-oRemoteCommand=none` を付けるため影響を受けません）。接続段にだけ渡せばこの副作用がありません。
+`~/.ssh/config` の `Host` ブロックに `RemoteCommand` を書く形は勧めません。その Host では `ssh <host> <command>` と `sftp` が `Cannot execute command-line and remote command.` で失敗します（OpenSSH 9.2p1 での実測では、`kt-port-forward` の `ssh -fN` は `-N` がセッションチャネルを開かないため影響を受けず、`scp` は自身で `-oRemoteCommand=none` を付けるため影響を受けません）。接続段にだけ渡せばこの副作用がありません。
 
 ## VS Code 利用者の設定
 
@@ -366,15 +366,15 @@ crit は Host ヘッダが `localhost` か loopback IP のときだけ通しま�
 
 **転送は正常です。** 転送先のサービス（dev サーバ）が落ちているだけで、ブラウザが再接続を繰り返すたびに `ssh` がこれを吐きます。dev サーバを起動し直せば復活するので、転送を畳む必要はありません。
 
-`karakuri-port-forward` は `ssh -fN` の stderr を `${XDG_STATE_HOME:-~/.local/state}/karakuri/port-forward-<host>.log` へ逃がすので、端末は汚れません。中身を見たいときは `tail -f` してください。
+`kt-port-forward` は `ssh -fN` の stderr を `${XDG_STATE_HOME:-~/.local/state}/karakuri/port-forward-<host>.log` へ逃がすので、端末は汚れません。中身を見たいときは `tail -f` してください。
 
 `ssh -O exit <host>` で master を落とせば止まりますが、これは転送ごと捨てる操作です。`ssh` を黙らせる目的で使わないでください。
 
-mac から Windows 上のコンテナへ入る 1 ホップ経路で、`karakuri-port-forward` を挟まず対話セッションに `LocalForward` を直書きした場合は、ログへ逃げずこのメッセージが作業中の端末そのものへ出ます（「mac から Windows 上のコンテナへ入る（1 ホップ）」の「転送は `karakuri-port-forward` で別に張る」参照）。
+mac から Windows 上のコンテナへ入る 1 ホップ経路で、`kt-port-forward` を挟まず対話セッションに `LocalForward` を直書きした場合は、ログへ逃げずこのメッセージが作業中の端末そのものへ出ます（「mac から Windows 上のコンテナへ入る（1 ホップ）」の「転送は `kt-port-forward` で別に張る」参照）。
 
 ### `bind: Can't assign requested address`
 
-macOS で loopback エイリアスが張られていません。`karakuri-loopback add <addr>` で恒久化してください。`karakuri-port-forward` は接続前に `~/.ssh/config` の `LocalForward` を読んで検査するので、通常はこのメッセージではなく、どのアドレスが足りないかを名指しするメッセージが出ます。
+macOS で loopback エイリアスが張られていません。`kt-loopback add <addr>` で恒久化してください。`kt-port-forward` は接続前に `~/.ssh/config` の `LocalForward` を読んで検査するので、通常はこのメッセージではなく、どのアドレスが足りないかを名指しするメッセージが出ます。
 
 ### `Missing privilege separation directory: /run/sshd`
 

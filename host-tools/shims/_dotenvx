@@ -18,7 +18,7 @@ set -eu
 # 改行を含む値に左右されない。
 if ! awk 'BEGIN { for (k in ENVIRON) if (k ~ /^DOTENV_PRIVATE_KEY/) exit 0; exit 1 }'; then
   echo "_dotenvx: no DOTENV_PRIVATE_KEY* found in the environment" >&2
-  echo "_dotenvx:   supply it via 'karakuri-run', or set it directly as an" >&2
+  echo "_dotenvx:   supply it via 'kt-run', or set it directly as an" >&2
   echo "_dotenvx:   environment variable (e.g. from CI secrets)" >&2
   exit 1
 fi

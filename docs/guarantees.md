@@ -233,7 +233,7 @@
 
 起源: `0010-ledger-host-entry`
 
-- prod 系の2コマンドは同じリポジトリ解決を共有し（`karakuri-prod-run` で確認）、リポジトリを1引数で受け、組織名付きの指定からも、既定の組織名で補った裸の指定からもクローン URL を組み立てる。組織名が未設定で補えないときと、区切りを2つ以上含む指定のときは、下位スクリプトを一度も起動せずに非ゼロで終わり、前者のエラーは補うべき環境変数を名指しする（テスト: "repository spec is resolved from one argument"）
+- prod 系の2コマンドは同じリポジトリ解決を共有し（`kt-prod-run` で確認）、リポジトリを1引数で受け、組織名付きの指定からも、既定の組織名で補った裸の指定からもクローン URL を組み立てる。組織名が未設定で補えないときと、区切りを2つ以上含む指定のときは、下位スクリプトを一度も起動せずに非ゼロで終わり、前者のエラーは補うべき環境変数を名指しする（テスト: "repository spec is resolved from one argument"）
 - 2番目の引数はそのまま ref として渡る
 - prod 系の2コマンドはいずれも compose プロジェクト名を `prod-<repo>` として渡す（テスト: "COMPOSE_PROJECT_NAME is per repository"）
 - 既定では導入コマンドとタスクをシェル経由の1文字列として連結し、タスク引数は引用符で包む。導入コマンドに空文字を設定したときだけシェルを経由せず、各語が独立した引数として渡り、空白を含む引数は1引数のまま保たれる
@@ -241,13 +241,11 @@
 - 既定の broker 項目名は命名規約に従って組み立てられ、prod と dev で異なる並びを持つ。broker の実体を差し替える環境変数は、設定したときだけ下位へ渡る
 - dev 注入は、プロジェクト名を**加工せずそのまま**下位へ渡す。broker の項目キーは明示指定があればそれ、無ければプロジェクト名を使う
 - dev 注入は、プロジェクト名や項目キーに区切りを含む値、共通名を項目キーにする指定、位置引数だけの呼び出し、必須オプションの欠落、値の欠落、未知のオプションを、いずれも下位スクリプトを起動する前に非ゼロで拒否する
-- コンテナへの入室は、起動確認 → secret の注入確認 →（未注入のときだけ注入）→ port forwarding → 対話シェル、の順に下位コマンドを呼ぶ。secret が注入済みのときは注入が走らない
-- `up` を付けた入室は port forwarding まで済ませたところで止まり、対話シェルを開かない
+- `kt-dev-up` は、起動確認 → secret の注入確認 →（未注入のときだけ注入）→ port forwarding の順に進み、対話シェルを開かずに終わる。転送の失敗は非ゼロで終わる。ssh の実効設定に転送の指定が無ければ、その旨を stderr に出して成功で終わる（テスト: "kt-dev-up stops after port forwarding"）（起源: `0093-host-tools-command-rename`）
+- `kt-dev-shell` は、起動中で secret が注入済みのコンテナにだけ対話シェルを開く。そうでなければ起動も注入もせず、`kt-dev-up` を案内して非ゼロで終わる（テスト: "kt-dev-shell does not start or inject"）（起源: `0093-host-tools-command-rename`）
 - ssh のホスト名は、明示指定があればそれ、無ければプロジェクト名を**そのまま**使う。サフィックスを剥がさない（テスト: "[$s] the ssh host keeps the full -p value ('myproj-dev'), not a stripped 'myproj'"）
-- ssh の実効設定に転送の指定が無ければ転送を張りに行かず、その旨を stderr に出したうえで成功として対話シェルを開く
-- 転送の失敗は `up` を付けたときだけ致命的で、`up` 無しでは警告に留める。「転送が張れないこと」と「作業を始められること」を分けた判断である
 - port forwarding は渡された名前を逐語で ssh に渡し、接頭辞を足さない。既存の master を落としてから新しいセッションを張る
-- 残っている control socket のファイルは**削除しない**（ssh 実装が stale な socket を自分で片付けるため）（テスト: "[$s] karakuri-port-forward leaves the control socket alone"）
+- 残っている control socket のファイルは**削除しない**（ssh 実装が stale な socket を自分で片付けるため）（テスト: "[$s] kt-port-forward leaves the control socket alone"）
 - 転送の stderr はホストごとのログファイルへ追記され、成功時は stdout にも stderr にも何も出ない。失敗時だけログの末尾が stderr に出る。2回目の失敗は上書きではなく追記になる
 - macOS のときだけ loopback 別名の事前検査が走る。転送の bind アドレスが loopback 帯にあるのに別名が張られていなければ、そのアドレスと張るためのコマンドを示して失敗する。別のアドレスは代わりにならない
 - この検査は master を落とすより前に走り、失敗したときは ssh を一度も起動せず、既存の control socket もそのまま残る（テスト: "[$s] neither 'ssh -fN' nor 'ssh -O exit' runs when the check fails"）
@@ -258,13 +256,15 @@
 - compose ファイルはディレクトリ指定から2つの拡張子で探し、ディレクトリ指定が単一ファイル指定に勝つ。両方の拡張子が存在するときも、どちらも無いときも、探したパスを名指しして下位スクリプトを起動せずに止める（テスト: "[$s] a repository with both .yaml and .yml fails"）
 - ヘルプは下位スクリプトを一切呼ばず、公開している関数の名前と環境変数の現在値を出す。「未設定」と「空文字を設定」を区別して見せ、**broker の項目名は決して出さない**
 - 以上のすべてが bash で成り立ち、zsh が入っている環境では zsh でも同一に成り立つ（zsh が無い環境では zsh 側の検査が skip される）
-- `karakuri-run` は broker の項目キーの明示指定を必須とし、省略・区切りを含む値・共通名を項目キーにする指定・終端子より前の位置引数を、いずれも供給層を一度も起動せずに非ゼロで拒否する（テスト: "否定対照: 項目キーの省略は供給層を起動する前に拒否される"）（起源: `0014-host-secret-run`）
+- `kt-run` は broker の項目キーの明示指定を必須とし、省略・区切りを含む値・共通名を項目キーにする指定・終端子より前の位置引数を、いずれも供給層を一度も起動せずに非ゼロで拒否する（テスト: "否定対照: 項目キーの省略は供給層を起動する前に拒否される"）（起源: `0014-host-secret-run`）
 - 終端子より後ろは一切解釈されず、逐語でコマンドとして渡る。空白を含む引数は1引数のまま保たれる（起源: `0014-host-secret-run`）
 - broker の項目の並びは `-e` で選び、既定は `dev`。`dev` は全プロジェクト共通の個人項目を挟む3項目、`prod` は挟まない2項目で、いずれも既存の dev 注入・prod 起動と同じ並びである。`-e` に `dev` / `prod` 以外を渡すと broker を一度も起動せずに非ゼロで終わる（テスト: "否定対照: 未知の -e は broker を起動する前に拒否される"）（起源: `0014-host-secret-run`）
-- broker の差し替え点は既存の2関数のままである。利用者が同名の関数を再定義すると、`karakuri-run` もそちらの結果を使う（起源: `0014-host-secret-run`）
+- broker の差し替え点は既存の2関数のままである。利用者が同名の関数を再定義すると、`kt-run` もそちらの結果を使う（起源: `0014-host-secret-run`）
 - 共通名を項目キーにする指定は `-e` の値によらず拒否される（起源: `0014-host-secret-run`）
 - source すると shim のディレクトリが PATH の**末尾**へ加わる。既存の PATH の先頭は変わらず、何度 source しても重複しない（テスト: "何度 source しても shim のディレクトリが PATH に重複しない"）（起源: `0014-host-secret-run`）
 - 下位スクリプトが見つかったのに実行できない場合、置き場所ではなく mode を問題として報告し、対象のパスと直すコマンドを示す。実行できないものを解決結果として返して呼び出し側を落とすことはなく、この振る舞いは bash と zsh で変わらない（テスト: "the error does not blame the placement when the file was found"）（起源: `0014a-host-template-file-modes`）
+- broker の差し替え点以外の旧名の関数は、下位スクリプトを起動せず、新しい名前を stderr に示して非ゼロで終わる（テスト: "old names point to the new names and fail"）（起源: `0093-host-tools-command-rename`）
+- 旧名の broker 関数が定義されているとき、broker を使うコマンドは broker を起動せず、新しい名前を示して非ゼロで終わる（テスト: "an old broker override is refused, not ignored"）（起源: `0093-host-tools-command-rename`）
 
 ### 14. `host-tools/tests/dock.test.sh` — `host-tools/dock.sh`
 
@@ -277,7 +277,8 @@
 - 標準入出力モードは secret 未注入のとき 1 で止まり、stdout に1バイトも出さず、sshd を起動しない。stderr の案内にはホスト側で打つ起動コマンドを示す（テスト: "--stdio does not exec sshd-inetd when secrets are missing"）
 - 標準入出力モードは secret 注入済みのとき、絶対パスで sshd を起動する。フォールバック先の候補は持たない。見つからなければ明示的に失敗する方が、別の sshd が起動して原因の遠いエラーになるより良いという判断である
 - 起動確認モードは、対象サービスと同じ project の全コンテナが起動中で secret が注入済みなら、どのコンテナも停止・起動せずに 0 を返す（テスト: "--ensure-running leaves a ready project untouched"）
-- 起動確認モードは、上の条件が揃わなければ project の全コンテナを停止し、対象サービス以外を先に、対象サービスを最後に起動し、対象サービスに egress-guard の firewall を適用してから 0 を返す。適用に失敗すれば非ゼロで終わる。いずれも stdout は空である（テスト: "--ensure-running restarts the whole project and applies the firewall"、"--ensure-running fails when the firewall cannot be applied"）
+- 起動確認モードは、対象サービスと同じ project の全コンテナが起動中で secret が注入済み、という条件が揃わなければ、project の全コンテナを停止し、対象サービス以外を先に、対象サービスを最後に起動し、`devcontainer.json` の起動時のコマンドを走らせ、対象サービスに egress-guard の firewall が適用されていることを確かめてから 0 を返す。起動時のコマンドに失敗したとき、または firewall が適用されていないときは非ゼロで終わる。固定しているのは適用の有無までで、firewall の中身は見ない。いずれも stdout は空である（テスト: "--ensure-running restarts the project, then runs the start commands"、"--ensure-running fails when the start commands fail"、"--ensure-running fails when the firewall is not in place"）（起源: `0094-dev-up-devcontainer-cli`）
+- devcontainer CLI が無いとき、または作成元のワークスペースがホストに見つからないとき、起動確認モードはどのコンテナも止めずに非ゼロで終わり、対処を stderr に示す（テスト: "--ensure-running stops nothing when it cannot run the start commands"）（起源: `0094-dev-up-devcontainer-cli`）
 - secret 判定を行う下位コマンドは、Windows 経路のための環境変数を受け取る
 - 引数なし・未知のオプションは非ゼロ終了し、stdout は空で、使い方を stderr に出す
 - 素の位置引数は、未知のオプションとは区別した文言で、コンテナ探索の前に非ゼロ終了する
@@ -615,6 +616,18 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 起源: `0075-egress-port-docs-and-agent-brief`
 
 - runtime-base イメージは `/usr/share/doc/egress-guard/agent-brief.md` に、ビルド元コミットの `images/shared/egress-guard/docs/agent-brief.md` と同一の内容を、実行可能でない形で置く
+
+### N-a — `未検証の約束 (テスト困難: Docker と devcontainer CLI の実物が要る。検収で確認する)`
+
+起源: `0094-dev-up-devcontainer-cli`
+
+- `kt-dev-up` でコンテナを起動すると、コンテナの作成時に `devcontainer.json` にあった `postStartCommand` の全項目が走る
+
+### N-b — `未検証の約束 (テスト困難: devcontainer CLI の実物が要る。検収で確認する)`
+
+起源: `0094-dev-up-devcontainer-cli`
+
+- `kt-dev-up` は、ワークスペースの `devcontainer.json` に書かれたコマンドをホストで実行しない
 
 ## 境界宣言
 

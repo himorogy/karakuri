@@ -29,7 +29,22 @@ WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
 FAKE_BIN_DIR="$WORKDIR/bin"
-mkdir -p "$FAKE_BIN_DIR"
+FAKE_CLI_DIR="$WORKDIR/cli"
+mkdir -p "$FAKE_BIN_DIR" "$FAKE_CLI_DIR"
+
+# devcontainer CLI が無い状況を作る PATH 用。テストを走らせる環境の PATH には CLI が
+# 入っていることがあるので、必要な道具だけを並べる。
+SYS_DIR="$WORKDIR/sys"
+mkdir -p "$SYS_DIR"
+for tool in bash env wc cat grep; do
+	ln -s "$(command -v "$tool")" "$SYS_DIR/$tool"
+done
+
+# コンテナのラベルが指す、作成元の workspace。
+WORKSPACE_DIR="$WORKDIR/work space"
+CONFIG_FILE="$WORKSPACE_DIR/.devcontainer/devcontainer.json"
+mkdir -p "$WORKSPACE_DIR/.devcontainer"
+: >"$CONFIG_FILE"
 
 # --- フェイク docker -----------------------------------------------------------
 # ps と inspect は複数コンテナを一度に扱える（dock.sh が project 全体の
@@ -65,6 +80,16 @@ ps)
 inspect)
 	log_invoke "$*"
 	printf '%s\n' "$@" >>"${FAKE_INSPECT_ARGV_FILE:?}"
+	case "$*" in
+	*'"devcontainer.local_folder"'*)
+		printf '%s\n' "${FAKE_LABEL_LOCAL_FOLDER-}"
+		exit 0
+		;;
+	*'"devcontainer.config_file"'*)
+		printf '%s\n' "${FAKE_LABEL_CONFIG_FILE-}"
+		exit 0
+		;;
+	esac
 	shift
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
@@ -110,15 +135,9 @@ exec)
 		fi
 		exit "${FAKE_SECRETS_EXIT_CODE:-0}"
 		;;
-	*"init-project-firewall.sh"*)
-		printf '%s\n' "$*" >>"${FAKE_FIREWALL_ARGV_FILE:?}"
-		if [ -n "${FAKE_FIREWALL_STDOUT:-}" ]; then
-			printf '%s\n' "$FAKE_FIREWALL_STDOUT"
-		fi
-		if [ -n "${FAKE_FIREWALL_STDERR:-}" ]; then
-			printf '%s\n' "$FAKE_FIREWALL_STDERR" >&2
-		fi
-		exit "${FAKE_FIREWALL_EXIT_CODE:-0}"
+	*" iptables -S INPUT "*)
+		printf '%s\n' "${FAKE_IPTABLES_STDOUT--P INPUT DROP}"
+		exit "${FAKE_IPTABLES_EXIT_CODE:-0}"
 		;;
 	*)
 		printf '%s\n' "$*" >>"${FAKE_EXEC_ARGV_FILE:?}"
@@ -137,6 +156,17 @@ esac
 FAKE_DOCKER
 chmod +x "$FAKE_BIN_DIR/docker"
 
+cat >"$FAKE_CLI_DIR/devcontainer" <<'FAKE_DEVCONTAINER'
+#!/usr/bin/env bash
+printf 'devcontainer %s\n' "$*" >>"${FAKE_INVOKE_LOG:?}"
+printf '%s\n' "$*" >>"${FAKE_CLI_ARGV_FILE:?}"
+if [ -n "${FAKE_CLI_STDOUT:-}" ]; then
+	printf '%s\n' "$FAKE_CLI_STDOUT"
+fi
+exit "${FAKE_CLI_EXIT_CODE:-0}"
+FAKE_DEVCONTAINER
+chmod +x "$FAKE_CLI_DIR/devcontainer"
+
 BASE_CID="cafe0123deadbeef"
 SIDECAR_CID="face0123deadbeef"
 
@@ -153,7 +183,7 @@ reset_env() {
 	export FAKE_START_ARGV_FILE="$WORKDIR/start-argv.$$.$_case_seq"
 	export FAKE_STOP_ARGV_FILE="$WORKDIR/stop-argv.$$.$_case_seq"
 	export FAKE_EXEC_ARGV_FILE="$WORKDIR/exec-argv.$$.$_case_seq"
-	export FAKE_FIREWALL_ARGV_FILE="$WORKDIR/firewall-argv.$$.$_case_seq"
+	export FAKE_CLI_ARGV_FILE="$WORKDIR/cli-argv.$$.$_case_seq"
 	export FAKE_SECRETS_CHECK_ARGV_FILE="$WORKDIR/secrets-check-argv.$$.$_case_seq"
 	export FAKE_SECRETS_CHECK_ENV_FILE="$WORKDIR/secrets-check-env.$$.$_case_seq"
 	export FAKE_INVOKE_LOG="$WORKDIR/invoke-log.$$.$_case_seq"
@@ -172,8 +202,13 @@ reset_env() {
 	unset FAKE_SECRETS_CHECK_STDOUT FAKE_SECRETS_CHECK_STDERR
 	export FAKE_EXEC_EXIT_CODE=0
 	unset FAKE_EXEC_STDOUT
-	export FAKE_FIREWALL_EXIT_CODE=0
-	unset FAKE_FIREWALL_STDOUT FAKE_FIREWALL_STDERR
+	export FAKE_CLI_EXIT_CODE=0
+	unset FAKE_CLI_STDOUT
+	export FAKE_IPTABLES_EXIT_CODE=0
+	unset FAKE_IPTABLES_STDOUT
+	export FAKE_LABEL_LOCAL_FOLDER="$WORKSPACE_DIR"
+	export FAKE_LABEL_CONFIG_FILE="$CONFIG_FILE"
+	CASE_PATH="$FAKE_CLI_DIR:$FAKE_BIN_DIR:$PATH"
 }
 
 # run_case <args...> — dock.sh を実行する。結果は CASE_RC / CASE_STDOUT /
@@ -185,7 +220,7 @@ run_case() {
 	local out err
 	out="$(mktemp)"
 	err="$(mktemp)"
-	if PATH="$FAKE_BIN_DIR:$PATH" bash "$DOCK_SH" "$@" >"$out" 2>"$err"; then
+	if PATH="$CASE_PATH" bash "$DOCK_SH" "$@" >"$out" 2>"$err"; then
 		CASE_RC=0
 	else
 		CASE_RC=$?
@@ -364,18 +399,21 @@ assert_rc_zero "--ensure-running leaves a ready project untouched"
 assert_stdout_empty "--ensure-running prints nothing on stdout when the project is already ready"
 assert_not_invoked "$FAKE_STOP_ARGV_FILE" "--ensure-running does not stop anything when the project is already ready"
 assert_not_invoked "$FAKE_START_ARGV_FILE" "--ensure-running does not start anything when the project is already ready"
-assert_not_invoked "$FAKE_FIREWALL_ARGV_FILE" "--ensure-running does not re-apply the firewall when the project is already ready"
+assert_not_invoked "$FAKE_CLI_ARGV_FILE" "--ensure-running does not run the start commands when the project is already ready"
 
-echo "--ensure-running restarts the whole project and applies the firewall when anything is missing"
+reset_env
+CASE_PATH="$FAKE_BIN_DIR:$SYS_DIR"
+run_case -p proj --ensure-running
+
+assert_rc_zero "--ensure-running leaves a ready project untouched without the devcontainer CLI"
+
+echo "--ensure-running restarts the whole project and runs the start commands when anything is missing"
 
 # シナリオ1: sidecar だけが停止している。
 #
-# FAKE_START_STDOUT と FAKE_FIREWALL_STDOUT を実際に何か出させるのが要点:
+# FAKE_START_STDOUT と FAKE_CLI_STDOUT を実際に何か出させるのが要点:
 # フェイクが何も出さない作りのままだと、dock.sh 側が `docker start` /
-# firewall 実行のリダイレクトを外しても assert_stdout_empty が素通りして
-# しまう（実際の `docker start` はコンテナ ID を stdout に出すので、この
-# 握り込みの検査が無いと漏れに気づけない）。firewall の出力は stderr へ
-# 回る契約なので、その出力がここに出ていることも合わせて確かめる。
+# CLI のリダイレクトを外しても assert_stdout_empty が素通りしてしまう。
 reset_env
 FAKE_PS_ALL_STDOUT="$(printf '%s\n%s' "$BASE_CID" "$SIDECAR_CID")"
 export FAKE_PS_ALL_STDOUT
@@ -383,14 +421,20 @@ export FAKE_RUNNING=true
 export FAKE_RUNNING__${SIDECAR_CID}=false
 export FAKE_SECRETS_EXIT_CODE=0
 export FAKE_START_STDOUT="$BASE_CID"
-export FAKE_FIREWALL_STDOUT="fw-out"
+export FAKE_CLI_STDOUT="cli-result"
 run_case -p proj --ensure-running
 
 assert_rc_zero "--ensure-running restarts the project when the sidecar is stopped"
 assert_stdout_empty "--ensure-running prints nothing on stdout when restarting because the sidecar is stopped"
-assert_stderr_has "fw-out" "--ensure-running sends the firewall script's output to stderr"
-assert_order "--ensure-running restarts the whole project and applies the firewall" \
-	"stop ${BASE_CID}" "stop ${SIDECAR_CID}" "start ${SIDECAR_CID}" "start ${BASE_CID}" "init-project-firewall.sh"
+assert_stderr_has "cli-result" "--ensure-running sends the devcontainer CLI's output to stderr"
+assert_order "--ensure-running restarts the project, then runs the start commands" \
+	"stop ${BASE_CID}" "stop ${SIDECAR_CID}" "start ${SIDECAR_CID}" "start ${BASE_CID}" \
+	"devcontainer run-user-commands" "iptables -S INPUT"
+if has_line "$FAKE_CLI_ARGV_FILE" "run-user-commands --container-id ${BASE_CID} --workspace-folder ${WORKSPACE_DIR} --config ${CONFIG_FILE} --skip-post-attach"; then
+	ok "--ensure-running points the CLI at the existing container and its labelled workspace"
+else
+	ng "--ensure-running points the CLI at the existing container and its labelled workspace (recorded: $(cat "$FAKE_CLI_ARGV_FILE" 2>/dev/null))"
+fi
 
 # シナリオ2: 対象サービス自身が停止している。
 reset_env
@@ -402,8 +446,9 @@ export FAKE_SECRETS_EXIT_CODE=0
 run_case -p proj --ensure-running
 
 assert_rc_zero "--ensure-running restarts the project when the target service is stopped"
-assert_order "--ensure-running restarts the whole project and applies the firewall" \
-	"stop ${BASE_CID}" "stop ${SIDECAR_CID}" "start ${SIDECAR_CID}" "start ${BASE_CID}" "init-project-firewall.sh"
+assert_order "--ensure-running restarts the project, then runs the start commands" \
+	"stop ${BASE_CID}" "stop ${SIDECAR_CID}" "start ${SIDECAR_CID}" "start ${BASE_CID}" \
+	"devcontainer run-user-commands" "iptables -S INPUT"
 
 # シナリオ3: 全コンテナは起動中だが secret が未注入。
 reset_env
@@ -415,18 +460,81 @@ export FAKE_SECRETS_EXIT_CODE=1
 run_case -p proj --ensure-running
 
 assert_rc_zero "--ensure-running restarts the project when secrets are missing even though everything is running"
-assert_order "--ensure-running restarts the whole project and applies the firewall" \
-	"stop ${BASE_CID}" "stop ${SIDECAR_CID}" "start ${SIDECAR_CID}" "start ${BASE_CID}" "init-project-firewall.sh"
+assert_order "--ensure-running restarts the project, then runs the start commands" \
+	"stop ${BASE_CID}" "stop ${SIDECAR_CID}" "start ${SIDECAR_CID}" "start ${BASE_CID}" \
+	"devcontainer run-user-commands" "iptables -S INPUT"
 
-echo "--ensure-running fails when the firewall cannot be applied"
+echo "--ensure-running fails when the start commands fail"
 
 reset_env
 export FAKE_RUNNING=false
-export FAKE_FIREWALL_EXIT_CODE=1
+export FAKE_CLI_EXIT_CODE=1
+export FAKE_CLI_STDOUT="cli-result"
 run_case -p proj --ensure-running
 
-assert_rc_nonzero "--ensure-running fails when the firewall cannot be applied"
-assert_stdout_empty "--ensure-running prints nothing on stdout when the firewall application fails"
+assert_rc_nonzero "--ensure-running fails when the start commands fail"
+assert_stdout_empty "--ensure-running prints nothing on stdout when the start commands fail"
+
+echo "--ensure-running fails when the firewall is not in place"
+
+reset_env
+export FAKE_RUNNING=false
+export FAKE_IPTABLES_STDOUT="-P INPUT ACCEPT"
+run_case -p proj --ensure-running
+
+assert_rc_nonzero "--ensure-running fails when the firewall is not in place"
+assert_stdout_empty "--ensure-running prints nothing on stdout when the firewall is not in place"
+assert_stderr_has "postStartCommand" "--ensure-running tells the caller to add the firewall to postStartCommand"
+
+reset_env
+export FAKE_RUNNING=false
+export FAKE_IPTABLES_EXIT_CODE=1
+run_case -p proj --ensure-running
+
+assert_rc_nonzero "--ensure-running fails when the firewall is not in place"
+assert_stdout_empty "--ensure-running prints nothing on stdout when the rules cannot be read"
+
+echo "--ensure-running stops nothing when it cannot run the start commands"
+
+# assert_stops_nothing <needle> — 直前のケースが、コンテナの起動状態を
+# 変えずに失敗し、stderr に <needle> を出したことを見る。
+assert_stops_nothing() {
+	assert_rc_nonzero "--ensure-running stops nothing when it cannot run the start commands"
+	assert_stdout_empty "--ensure-running prints nothing on stdout when it cannot run the start commands"
+	assert_stderr_has "$1" "--ensure-running says what to do when it cannot run the start commands"
+	assert_not_invoked "$FAKE_STOP_ARGV_FILE" "--ensure-running stops nothing when it cannot run the start commands"
+	assert_not_invoked "$FAKE_START_ARGV_FILE" "--ensure-running starts nothing when it cannot run the start commands"
+}
+
+reset_env
+export FAKE_SECRETS_EXIT_CODE=1
+CASE_PATH="$FAKE_BIN_DIR:$SYS_DIR"
+run_case -p proj --ensure-running
+assert_stops_nothing "npm install -g --ignore-scripts @devcontainers/cli@"
+
+reset_env
+export FAKE_SECRETS_EXIT_CODE=1
+export FAKE_LABEL_LOCAL_FOLDER=""
+run_case -p proj --ensure-running
+assert_stops_nothing "Recreate the dev container"
+
+reset_env
+export FAKE_SECRETS_EXIT_CODE=1
+export FAKE_LABEL_CONFIG_FILE=""
+run_case -p proj --ensure-running
+assert_stops_nothing "Recreate the dev container"
+
+reset_env
+export FAKE_SECRETS_EXIT_CODE=1
+export FAKE_LABEL_LOCAL_FOLDER="$WORKDIR/moved-away"
+run_case -p proj --ensure-running
+assert_stops_nothing "Recreate the dev container"
+
+reset_env
+export FAKE_SECRETS_EXIT_CODE=1
+export FAKE_LABEL_CONFIG_FILE="$WORKDIR/moved-away/devcontainer.json"
+run_case -p proj --ensure-running
+assert_stops_nothing "Recreate the dev container"
 
 # --- --stdio: stopped container -------------------------------------------------
 echo "--stdio does not start a stopped container"
@@ -437,10 +545,11 @@ run_case -p proj --stdio
 
 assert_rc_nonzero "--stdio does not start a stopped container"
 assert_stdout_empty "--stdio prints nothing on stdout when the container is stopped"
-assert_stderr_has "karakuri-dock -p proj up" "--stdio tells the caller to run karakuri-dock up on the host when stopped"
+assert_stderr_has "kt-dev-up -p proj" "--stdio tells the caller to run kt-dev-up on the host when stopped"
 assert_not_invoked "$FAKE_START_ARGV_FILE" "--stdio does not call docker start on a stopped container"
 assert_not_invoked "$FAKE_SECRETS_CHECK_ARGV_FILE" "--stdio does not check secrets on a stopped container"
 assert_not_invoked "$FAKE_EXEC_ARGV_FILE" "--stdio does not exec into a stopped container"
+assert_not_invoked "$FAKE_CLI_ARGV_FILE" "--stdio does not call the devcontainer CLI"
 
 # --- --stdio: fail closed -------------------------------------------------------
 echo "--stdio fails closed when secrets are not injected"
@@ -451,7 +560,7 @@ run_case -p proj --stdio
 
 assert_rc_eq 1 "--stdio exits 1 when secrets are not injected"
 assert_stdout_empty "--stdio prints nothing on stdout when it fails closed"
-assert_stderr_has "karakuri-dock -p proj up" "--stdio tells the caller to run karakuri-dock up on the host when secrets are missing"
+assert_stderr_has "kt-dev-up -p proj" "--stdio tells the caller to run kt-dev-up on the host when secrets are missing"
 assert_not_invoked "$FAKE_EXEC_ARGV_FILE" "--stdio does not exec sshd-inetd when secrets are missing"
 
 reset_env
@@ -555,7 +664,7 @@ run_case -p proj
 
 assert_rc_nonzero "the default mode does not start a stopped container"
 assert_stdout_empty "the default mode prints nothing on stdout when the container is stopped"
-assert_stderr_has "karakuri-dock -p proj up" "the default mode tells the caller to run karakuri-dock up on the host"
+assert_stderr_has "kt-dev-up -p proj" "the default mode tells the caller to run kt-dev-up on the host"
 assert_not_invoked "$FAKE_START_ARGV_FILE" "the default mode does not call docker start on a stopped container"
 assert_not_invoked "$FAKE_EXEC_ARGV_FILE" "the default mode does not exec into a stopped container"
 

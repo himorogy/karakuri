@@ -62,7 +62,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # --- sshd (inetd モード専用) ----------------------------------------------------
 # 仕組みは PORT-FORWARDING.md「仕組み」、鍵の扱いは同「ホスト鍵はコンテナごとに
-# 変わる」「公開鍵は karakuri-dock up で注入する」。
+# 変わる」「公開鍵は kt-dev-up で注入する」。
 #
 # openssh-server の postinst はビルド時にホスト鍵を生成するので、上の RUN で消す
 # (残すと全コンテナ同一鍵になる)。
