@@ -491,6 +491,13 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 - 前のリリースが無いとき、判定は止めない（テスト: "前のリリースが無いとき通す"）
 - **否定対照:** 今回・前のリリースのどちらかで土台を読み出せないとき、判定は通過を返さず止める（テスト: "否定対照: 土台を読み出せないとき通さない (今回)" / "否定対照: 土台を読み出せないとき通さない (前のリリース)" / "否定対照: 土台を読み出せないとき通さない (base が非ゼロで空を返す)"）
 
+### 28. `host-tools/tests/dev-rebuild.test.sh` — `host-tools/dev-rebuild.sh`
+
+起源: `0095-dev-rebuild`
+
+- `kt-dev-rebuild` は、指定したワークスペース（省略時はカレント）の dev container を、既存のものがあれば消してから作る。`--no-cache` を付けるとイメージのキャッシュを使わない。固定しているのは CLI へ渡す指定までである（テスト: "dev-rebuild asks the devcontainer CLI to replace the container"）
+- devcontainer CLI が無いとき、ワークスペースのディレクトリが無いとき、未知のオプションや余分な引数を渡したときは、コンテナに触れずに非ゼロで終わる（テスト: "dev-rebuild rejects bad input before touching docker"）
+
 ## Unverified Promises
 
 ### C-2a — `未検証の約束 (テスト困難: CI の runtime-base ワークフローが、push 済みイメージを両アーキで smoke test する)`
@@ -629,6 +636,12 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 
 - `kt-dev-up` は、ワークスペースの `devcontainer.json` に書かれたコマンドをホストで実行しない
 
+### O-a — `未検証の約束 (テスト困難: Docker と devcontainer CLI の実物が要る。検収で確認する)`
+
+起源: `0095-dev-rebuild`
+
+- `kt-dev-rebuild` は named volume を消さない
+
 ## 境界宣言
 
 ### 免責
@@ -662,7 +675,7 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 
 **D. ホストと利用側リポジトリへ配布されるテンプレート**
 - `host-tools/karakuri.sh` — シェルへ source する関数集
-- `host-tools/dock.sh`、`host-tools/prod-run.sh`、`host-tools/dev-inject.sh`、`host-tools/host-run.sh`
+- `host-tools/dock.sh`、`host-tools/prod-run.sh`、`host-tools/dev-inject.sh`、`host-tools/dev-rebuild.sh`、`host-tools/host-run.sh`
 - `host-tools/broker-bitwarden.sh`、`host-tools/broker-macos-keychain.sh`、`host-tools/broker-macos-keychain-set.sh`
 - `host-tools/loopback-setup.sh` と `host-tools/loopback/` の daemon・plist
 - `host-tools/proxy-log-setup.sh` と `host-tools/proxy-log/` の export job・plist

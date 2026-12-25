@@ -205,6 +205,14 @@ exit "${FAKE_LOOPBACK_SETUP_EXIT_CODE:-0}"
 FAKE_LOOPBACK_SETUP
 chmod +x "$FAKE_BIN_DIR/loopback-setup.sh"
 
+cat >"$FAKE_BIN_DIR/dev-rebuild.sh" <<'FAKE_DEV_REBUILD'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"${FAKE_ARGV_FILE:?}"
+env >"${FAKE_ENV_FILE:?}"
+exit "${FAKE_DEV_REBUILD_EXIT_CODE:-0}"
+FAKE_DEV_REBUILD
+chmod +x "$FAKE_BIN_DIR/dev-rebuild.sh"
+
 # --- 検査対象の compose ファイル -------------------------------------------------
 BASE_DIGEST="sha256:1111111111111111111111111111111111111111111111111111111111111111"
 BASE_IMAGE="ghcr.io/acme/runtime-base"
@@ -1095,6 +1103,22 @@ kt-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	assert_stderr_has "cannot find 'loopback-setup.sh'" "[$s] the error names loopback-setup.sh as the missing script"
 	assert_not_invoked "$FAKE_ARGV_FILE" "[$s] nothing is executed when loopback-setup.sh cannot be found"
 
+	# --- 薄いラッパー（dev-rebuild） ------------------------------------------------
+	echo "[$s] dev-rebuild passes its arguments straight through"
+	reset_env
+	run_case kt-dev-rebuild --no-cache "/tmp/work space"
+
+	assert_rc_zero "[$s] dev-rebuild succeeds"
+	assert_argv_has "--no-cache" "[$s] dev-rebuild.sh receives the option"
+	assert_argv_has "/tmp/work space" "[$s] dev-rebuild.sh receives a path containing a space as one argument"
+
+	reset_env
+	export FAKE_DEV_REBUILD_EXIT_CODE=1
+	run_case kt-dev-rebuild
+	unset FAKE_DEV_REBUILD_EXIT_CODE
+
+	assert_rc_nonzero "[$s] dev-rebuild fails when dev-rebuild.sh fails"
+
 	# --- prod-shell: コンテナ特定を推測でやらない -------------------------------------
 	echo "[$s] prod-shell refuses to guess which container to enter"
 	reset_env
@@ -1461,7 +1485,7 @@ kt-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 
 	for fn in kt-port-forward kt-loopback \
 		kt-dev-up kt-dev-shell kt-run kt-prod-run \
-		kt-prod-up kt-prod-shell kt-help; do
+		kt-prod-up kt-prod-shell kt-dev-rebuild kt-help; do
 		assert_stdout_has "$fn" "[$s] kt-help output mentions $fn"
 	done
 
@@ -1508,7 +1532,7 @@ kt-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	reset_env
 	for fn in kt-port-forward kt-loopback \
 		kt-dev-up kt-dev-shell kt-run kt-prod-run \
-		kt-prod-up kt-prod-shell \
+		kt-prod-up kt-prod-shell kt-dev-rebuild \
 		kt-broker-command kt-broker-env kt-help; do
 		# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
 		if PATH="$FAKE_BIN_DIR:$PATH" HOME="$FAKE_HOME" \
