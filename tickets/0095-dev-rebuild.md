@@ -17,6 +17,7 @@ bundle:
   - 0093-host-tools-command-rename
   - 0094-dev-up-devcontainer-cli
   - 0095-dev-rebuild
+  - 0096-dock-sh-rename
 verify:
   - pnpm lint
   - pnpm lint:sh
@@ -27,7 +28,7 @@ verify:
 
 ## 内容
 
-この束は、host-tools の次のメジャー版（`host-tools-v3.0.0`）に載せる破壊的変更をまとめたものである。0093 で公開関数の接頭辞を `kt-` に変えて dev のコマンドを起動と入室に分け、0094 で dev の起動を devcontainer CLI に任せ、0095 で作り直しのコマンドを足す。この順に依存する。利用側はタグの clone で受け取るので、タグを打つのは 3 枚すべてのマージの後にする。
+この束は、host-tools の次のメジャー版（`host-tools-v3.0.0`）に載せる破壊的変更をまとめたものである。0093 で公開関数の接頭辞を `kt-` に変えて dev のコマンドを起動と入室に分け、0094 で dev の起動時に devcontainer CLI で `postStartCommand` を走らせ、0095 で作り直しのコマンドを足し、0096 で `dock.sh` を改名する。この順に依存する。利用側はタグの clone で受け取るので、タグを打つのは 4 枚すべてのマージの後にする。
 
 責務の境界は次のとおりとする。karakuri が負うのは、配布物（イメージと host-tools）の安全性と、外部ツールの呼び出し方である。docker・git・ssh・Node・bw・devcontainer CLI の導入・更新・監視は利用者が負い、karakuri は必要なツールと推奨の導入方法を文書に書き、無ければ案内を出して止まる。
 
@@ -63,6 +64,7 @@ CLI が消すのは対象サービスのコンテナだけで、egress-proxy な
 ### やらないこと
 
 - named volume の削除
+- `dock.sh` の改名（0096）
 - egress-proxy など、対象サービス以外のコンテナの強制的な作り直し
 - 作り直しに続けて `kt-dev-up` まで行うこと
 - `devcontainer.json` の有無や内容の検査。CLI のエラーに任せる
