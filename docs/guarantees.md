@@ -277,7 +277,8 @@
 - 標準入出力モードは secret 未注入のとき 1 で止まり、stdout に1バイトも出さず、sshd を起動しない。stderr の案内にはホスト側で打つ起動コマンドを示す（テスト: "--stdio does not exec sshd-inetd when secrets are missing"）
 - 標準入出力モードは secret 注入済みのとき、絶対パスで sshd を起動する。フォールバック先の候補は持たない。見つからなければ明示的に失敗する方が、別の sshd が起動して原因の遠いエラーになるより良いという判断である
 - 起動確認モードは、対象サービスと同じ project の全コンテナが起動中で secret が注入済みなら、どのコンテナも停止・起動せずに 0 を返す（テスト: "--ensure-running leaves a ready project untouched"）
-- 起動確認モードは、上の条件が揃わなければ project の全コンテナを停止し、対象サービス以外を先に、対象サービスを最後に起動し、対象サービスに egress-guard の firewall を適用してから 0 を返す。適用に失敗すれば非ゼロで終わる。いずれも stdout は空である（テスト: "--ensure-running restarts the whole project and applies the firewall"、"--ensure-running fails when the firewall cannot be applied"）
+- 起動確認モードは、対象サービスと同じ project の全コンテナが起動中で secret が注入済み、という条件が揃わなければ、project の全コンテナを停止し、対象サービス以外を先に、対象サービスを最後に起動し、`devcontainer.json` の起動時のコマンドを走らせ、対象サービスに egress-guard の firewall が適用されていることを確かめてから 0 を返す。起動時のコマンドに失敗したとき、または firewall が適用されていないときは非ゼロで終わる。固定しているのは適用の有無までで、firewall の中身は見ない。いずれも stdout は空である（テスト: "--ensure-running restarts the project, then runs the start commands"、"--ensure-running fails when the start commands fail"、"--ensure-running fails when the firewall is not in place"）（起源: `0094-dev-up-devcontainer-cli`）
+- devcontainer CLI が無いとき、または作成元のワークスペースがホストに見つからないとき、起動確認モードはどのコンテナも止めずに非ゼロで終わり、対処を stderr に示す（テスト: "--ensure-running stops nothing when it cannot run the start commands"）（起源: `0094-dev-up-devcontainer-cli`）
 - secret 判定を行う下位コマンドは、Windows 経路のための環境変数を受け取る
 - 引数なし・未知のオプションは非ゼロ終了し、stdout は空で、使い方を stderr に出す
 - 素の位置引数は、未知のオプションとは区別した文言で、コンテナ探索の前に非ゼロ終了する
@@ -615,6 +616,18 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 起源: `0075-egress-port-docs-and-agent-brief`
 
 - runtime-base イメージは `/usr/share/doc/egress-guard/agent-brief.md` に、ビルド元コミットの `images/shared/egress-guard/docs/agent-brief.md` と同一の内容を、実行可能でない形で置く
+
+### N-a — `未検証の約束 (テスト困難: Docker と devcontainer CLI の実物が要る。検収で確認する)`
+
+起源: `0094-dev-up-devcontainer-cli`
+
+- `kt-dev-up` でコンテナを起動すると、コンテナの作成時に `devcontainer.json` にあった `postStartCommand` の全項目が走る
+
+### N-b — `未検証の約束 (テスト困難: devcontainer CLI の実物が要る。検収で確認する)`
+
+起源: `0094-dev-up-devcontainer-cli`
+
+- `kt-dev-up` は、ワークスペースの `devcontainer.json` に書かれたコマンドをホストで実行しない
 
 ## 境界宣言
 

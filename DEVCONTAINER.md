@@ -75,6 +75,9 @@ function dev-shell() {
 - 初回 1 回だけ `kt-loopback install` を実行する
   - `/etc/hosts` の管理ブロックと、loopback 別名を再起動を跨いで張り直す LaunchDaemon を置く
   - sudo のパスワードを聞かれる
+- devcontainer CLI を導入する（Node 22.12 以上が要る。VSCode の拡張だけを使う場合も `kt-dev-up` には要る）
+  - `npm install -g --ignore-scripts @devcontainers/cli@0.93.0`
+  - パッケージ名は `@devcontainers/cli`。名前の似た別のパッケージを入れない
 
 
 ### A-3. SSH 接続用鍵ペアの作成
@@ -156,6 +159,9 @@ GH_TOKEN=<個人の GH_TOKEN> # 必須：本レポジトリに限定した Fine-
 - VSCode / Orca ADE で開発を行う場合: `dev-up <project>` でコンテナを立ち上げてから接続する
 
 いずれも bitwarden のパスワードを入力するとコンテナが立ち上がります。
+
+firewall は `devcontainer.json` の `postStartCommand` が適用するので、雛形の行を消さないでください。
+`postStartCommand` の書き方の注意は [host-tools/README.md](./host-tools/README.md) の「dev container に入る」を参照してください。
 
 ---
 

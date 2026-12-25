@@ -6,6 +6,10 @@ karakuri のうち、ホスト側で使用できる utility。
 担うのは、broker から鍵を取り出してコンテナの stdin へ流す搬送路、dev / prod のコンテナへ入る入口、そして egress-proxy のアクセスログをホストの保管庫へ保全する仕組みである。
 コンテナの中身（イメージ・entrypoint・コンテナ側の shim）は別の配布物が持ち、こちらはそれを起動する側だけを持つ。
 
+karakuri が負うのは、配布物（イメージと host-tools）の安全性と、外部ツールの呼び出し方である。
+docker・git・ssh・Node・bw・devcontainer CLI の導入・更新・監視は利用者が負う。
+karakuri は必要なツールと推奨の導入方法を文書に書き、無ければ案内を出して止まる。
+
 利用側へは `host-tools-v*` タグの clone として渡る。
 ファイルを個別にコピーせず clone で受け取るのは、コピーが増えるほど手元のものが正本と同じかを確かめる手段が無くなるからで、clone なら書き換えは `git status` に出る。
 
@@ -149,6 +153,22 @@ broker が呼ぶ実体は `KARAKURI_BW_BIN` で絶対パスを名指しする（
 **`BW_SESSION` をシェルへ export して常駐させない**
 常駐している間は、同一ユーザーで走る任意のプロセスが無認可で vault を読める。
 
+### devcontainer CLI を用意する
+
+**何のために**
+`kt-dev-up` は、コンテナを起動し直したときに `postStartCommand` を devcontainer CLI で走らせる。
+VS Code の拡張だけで開発する場合も、`kt-dev-up` を使うなら要る。
+
+推奨の導入コマンドは次のとおりで、Node 22.12 以上が要る（同版の `package.json` の `engines`）。
+
+```sh
+npm install -g --ignore-scripts @devcontainers/cli@0.93.0
+```
+
+パッケージ名は `@devcontainers/cli` である。名前の似た別のパッケージを入れない。
+
+Windows の `ssh <host> bash -lc` の経路では、`devcontainer` と `node` が login shell の PATH に要る。
+
 ### dev container に入る
 
 **何のために**
@@ -162,11 +182,24 @@ SSH port forwarding（`kt-port-forward`）を使う場合は、`~/.ssh/config` �
 停止は自由だが、起動は `kt-dev-up`（または devcontainer CLI）で行う。
 それ以外で起動した dev は、次の `kt-dev-up` で再起動される。
 
+`kt-dev-up` は、project が使える状態（全コンテナが起動中で secret が注入済み）でなければ project を再起動し、devcontainer CLI で `postStartCommand` を走らせて、firewall が適用されていることを確かめる。
+`devcontainer.json` を書くときは次に注意する。
+
+- `postStartCommand` は secret の注入より前に走る。secret が要る項目を置くと、そこで失敗して注入へ進めない
+- firewall を適用するのはプロジェクトの `postStartCommand` なので、雛形の `sudo /usr/local/bin/init-project-firewall.sh` の行を消さない
+- オブジェクト形式の項目は並行に走る。firewall より後に走らせたいものは、同じ項目の中で `&&` でつなぐ
+- `postStartCommand` の変更は、コンテナを作り直すまで反映されない（`@devcontainers/cli` 0.93.0）
+
+`kt-dev-up` を打つシェルに secret を export しておかない。
+`devcontainer.json` の `remoteEnv` に `${localEnv:...}` があると、ホストの環境変数がコンテナへ渡りうる（`@devcontainers/cli` 0.93.0）。
+
 devcontainer CLI がコンテナを作成している最中（`postCreateCommand` の実行中）に `kt-dev-up` を打たない。
-secret 未注入なので再起動になり、`postCreateCommand` が途中で止まる（firewall は `kt-dev-up` が適用するので健全性には影響しない。止まった `postCreateCommand` は再作成でやり直す）。
+secret 未注入なので再起動になり、`postCreateCommand` が途中で止まる（止まった `postCreateCommand` は再作成でやり直す）。
+さらに、`kt-dev-up` が呼ぶ CLI が、残りの作成時のコマンドを走らせうる。
 
 **保証**
 [`tests/dev-inject.test.sh`](./tests/dev-inject.test.sh)、[`tests/dock.test.sh`](./tests/dock.test.sh)、[`tests/loopback-setup.test.sh`](./tests/loopback-setup.test.sh)、[`tests/karakuri.test.sh`](./tests/karakuri.test.sh)。
+`postStartCommand` の全項目が走ることと、ワークスペースに書かれたコマンドをホストで実行しないことは未検証の約束である（起源 `0094-dev-up-devcontainer-cli`）。
 
 ### prod でコマンドを実行する
 
