@@ -160,7 +160,7 @@ cids="$(docker ps -a -q \
 }
 
 if [[ -z "$cids" ]]; then
-    echo "dock: no container for service '${service}' in compose project '${project}'. Start it first (e.g. open the project in your devcontainer tool), then try again" >&2
+    echo "dock: no container for service '${service}' in compose project '${project}'. Create it first with 'kt-dev-rebuild <workspace>' on the host (or your devcontainer tool), then try again" >&2
     exit 1
 fi
 
@@ -247,7 +247,7 @@ case "$mode" in
             exit 1
         }
         if [[ -z "$local_folder" || -z "$config_file" || ! -d "$local_folder" || ! -f "$config_file" ]]; then
-            echo "dock: cannot find on this host the workspace that '${container}' was created from (devcontainer.local_folder='${local_folder}', devcontainer.config_file='${config_file}'). Recreate the dev container with your devcontainer tool, then try again" >&2
+            echo "dock: cannot find on this host the workspace that '${container}' was created from (devcontainer.local_folder='${local_folder}', devcontainer.config_file='${config_file}'). Recreate the dev container with 'kt-dev-rebuild <workspace>' (or your devcontainer tool), then try again" >&2
             exit 1
         fi
 
@@ -295,7 +295,7 @@ case "$mode" in
         # audit のとき、適用後も ACCEPT になるため。
         input_rules="$(docker exec -u root "$container" iptables -S INPUT)" || input_rules=""
         if ! grep -qx -- '-P INPUT DROP' <<<"$input_rules"; then
-            echo "dock: the egress-guard firewall is not in place in '${container}'. Add \"postStartCommand\": \"sudo /usr/local/bin/init-project-firewall.sh\" to devcontainer.json and recreate the dev container" >&2
+            echo "dock: the egress-guard firewall is not in place in '${container}'. Add \"postStartCommand\": \"sudo /usr/local/bin/init-project-firewall.sh\" to devcontainer.json and recreate the dev container with 'kt-dev-rebuild <workspace>'" >&2
             exit 1
         fi
 

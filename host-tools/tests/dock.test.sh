@@ -485,6 +485,7 @@ run_case -p proj --ensure-running
 assert_rc_nonzero "--ensure-running fails when the firewall is not in place"
 assert_stdout_empty "--ensure-running prints nothing on stdout when the firewall is not in place"
 assert_stderr_has "postStartCommand" "--ensure-running tells the caller to add the firewall to postStartCommand"
+assert_stderr_has "kt-dev-rebuild" "--ensure-running points to kt-dev-rebuild when the firewall is not in place"
 
 reset_env
 export FAKE_RUNNING=false
@@ -517,6 +518,7 @@ export FAKE_SECRETS_EXIT_CODE=1
 export FAKE_LABEL_LOCAL_FOLDER=""
 run_case -p proj --ensure-running
 assert_stops_nothing "Recreate the dev container"
+assert_stderr_has "kt-dev-rebuild" "--ensure-running points to kt-dev-rebuild when the workspace is not found"
 
 reset_env
 export FAKE_SECRETS_EXIT_CODE=1
@@ -603,6 +605,7 @@ run_case -p proj --ensure-running
 
 assert_rc_nonzero "no matching container fails"
 assert_stderr_has "no container" "the error says no container matched"
+assert_stderr_has "kt-dev-rebuild" "the error points to kt-dev-rebuild when no container matched"
 assert_not_invoked "$FAKE_INSPECT_ARGV_FILE" "no matching container skips the running-state check"
 
 reset_env
