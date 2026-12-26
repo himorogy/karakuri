@@ -141,7 +141,7 @@ Host devc-*
     User node
     IdentityFile <A-3 で生成した id_ed25519 のパス>
     IdentitiesOnly yes
-    ProxyCommand ~/.config/karakuri/host-tools/dock.sh -p %h --stdio
+    ProxyCommand ~/.config/karakuri/host-tools/dev-container.sh stdio -p %h
     ControlMaster auto
     ControlPath ~/.ssh/cm-%n
     ControlPersist no

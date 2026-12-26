@@ -96,7 +96,7 @@ BASE_CID="cafe0123deadbeef"
 # 正常系の環境をまとめて張る。個々のテストで一部だけ上書き/unset する。
 reset_env() {
 	# 一時ファイル名は $$（実行間）と単調増加のカウンタ（実行内）で分離する。
-	# $RANDOM を使わない理由は dock.test.sh の reset_env。
+	# $RANDOM を使わない理由は dev-container.test.sh の reset_env。
 	_case_seq=$((${_case_seq:-0} + 1))
 	export DEV_BROKER="$BROKER_OK"
 	export DEV_COMPOSE_PROJECT="acme"
