@@ -618,7 +618,7 @@ file:.git/config      /tmp/local-hooks        ← 実効値はこちら
 
 ## 使い方
 
-ホスト側ツール（broker・`karakuri.sh` の関数群・`dock.sh`・prod の起動ラッパー）の入手と使い方は [`host-tools/README.md`](../../host-tools/README.md) にある。
+ホスト側ツール（broker・`karakuri.sh` の関数群・`dev-container.sh`・prod の起動ラッパー）の入手と使い方は [`host-tools/README.md`](../../host-tools/README.md) にある。
 
 ---
 

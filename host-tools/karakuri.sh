@@ -505,9 +505,9 @@ _karakuri_dev_inject() {
 # `ssh -G` を引くと誤診断されるため（images/devcontainer-base/PORT-FORWARDING.md
 # 「1. `~/.ssh/config`」）。
 #
-# `dock.sh` を 2 回呼ぶのは、コンテナの起動状態を変えずに secret の有無だけを見る
-# `--secrets-ok` と、project 全体の起動と起動時のコマンドの実行までを担う
-# `--ensure-running` の役目が分かれているため。
+# `dev-container.sh` を 2 回呼ぶのは、コンテナの起動状態を変えずに secret の有無だけを
+# 見る `check` と、project 全体の起動と起動時のコマンドの実行までを担う `up` の役目が
+# 分かれているため。
 #
 # port forwarding を張るかどうかは `ssh -G <host>` の実効設定に `localforward` が
 # あるかで決める。config を自分で読み直さないので、`Host *` や `Include` まで込み
@@ -575,16 +575,16 @@ kt-dev-up() {
 	[ -n "$broker_key" ] || broker_key="$project"
 	[ -n "$ssh_host" ] || ssh_host="$project"
 
-	local dock
-	dock="$(_karakuri_tool dock.sh)" || return 1
+	local dev_container
+	dev_container="$(_karakuri_tool dev-container.sh)" || return 1
 
-	local -a dock_argv
-	dock_argv=(-p "$project")
-	[ -z "$service" ] || dock_argv+=(-s "$service")
+	local -a container_argv
+	container_argv=(-p "$project")
+	[ -z "$service" ] || container_argv+=(-s "$service")
 
-	"$dock" "${dock_argv[@]}" --ensure-running || return 1
+	"$dev_container" up "${container_argv[@]}" || return 1
 
-	if ! "$dock" "${dock_argv[@]}" --secrets-ok; then
+	if ! "$dev_container" check "${container_argv[@]}"; then
 		local -a inject_argv
 		inject_argv=(-p "$project" -b "$broker_key")
 		[ -z "$service" ] || inject_argv+=(-s "$service")
@@ -651,20 +651,20 @@ kt-dev-shell() {
 	fi
 	_karakuri_plain_name "compose project" "$project" "this name becomes the compose project name" || return 1
 
-	local dock
-	dock="$(_karakuri_tool dock.sh)" || return 1
+	local dev_container
+	dev_container="$(_karakuri_tool dev-container.sh)" || return 1
 
-	local -a dock_argv
-	dock_argv=(-p "$project")
-	[ -z "$service" ] || dock_argv+=(-s "$service")
-	[ -z "$workspace" ] || dock_argv+=(-w "$workspace")
+	local -a container_argv
+	container_argv=(-p "$project")
+	[ -z "$service" ] || container_argv+=(-s "$service")
 
-	if ! "$dock" "${dock_argv[@]}" --secrets-ok; then
+	if ! "$dev_container" check "${container_argv[@]}"; then
 		echo "kt-dev-shell: dev container for '${project}' is not running or has no secrets injected. Run 'kt-dev-up -p ${project}' (plus your usual -b/-H/-s), then try again" >&2
 		return 1
 	fi
 
-	"$dock" "${dock_argv[@]}"
+	[ -z "$workspace" ] || container_argv+=(-w "$workspace")
+	"$dev_container" shell "${container_argv[@]}"
 }
 
 kt-dev-rebuild() {
@@ -986,7 +986,7 @@ karakuri.sh が提供する関数:
       dev container を使える状態にする（起動 → 未注入なら注入 → port forwarding）
   kt-dev-shell -p <compose-project> [-s <service>] [-w <workspace>]
       起動・注入済みの dev container へ入る（起動も注入もしない）
-      ssh の ProxyCommand には dock.sh の絶対パスが要る（同じファイルの --stdio モード）
+      ssh の ProxyCommand には dev-container.sh の絶対パスが要る（同じファイルの stdio サブコマンド）
   kt-dev-rebuild [--no-cache] [<workspace>]
       dev container を作り直す（無ければ作る。省略時はカレント。secret は注入しない）
       ホストでコマンドが走りうるので、打つ前に .devcontainer/ の差分を読む

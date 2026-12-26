@@ -241,7 +241,7 @@
 - 既定の broker 項目名は命名規約に従って組み立てられ、prod と dev で異なる並びを持つ。broker の実体を差し替える環境変数は、設定したときだけ下位へ渡る
 - dev 注入は、プロジェクト名を**加工せずそのまま**下位へ渡す。broker の項目キーは明示指定があればそれ、無ければプロジェクト名を使う
 - dev 注入は、プロジェクト名や項目キーに区切りを含む値、共通名を項目キーにする指定、位置引数だけの呼び出し、必須オプションの欠落、値の欠落、未知のオプションを、いずれも下位スクリプトを起動する前に非ゼロで拒否する
-- `kt-dev-up` は、起動確認 → secret の注入確認 →（未注入のときだけ注入）→ port forwarding の順に進み、対話シェルを開かずに終わる。転送の失敗は非ゼロで終わる。ssh の実効設定に転送の指定が無ければ、その旨を stderr に出して成功で終わる（テスト: "kt-dev-up stops after port forwarding"）（起源: `0093-host-tools-command-rename`）
+- `kt-dev-up` は、起動 → secret の注入確認 →（未注入のときだけ注入）→ port forwarding の順に進み、対話シェルを開かずに終わる。転送の失敗は非ゼロで終わる。ssh の実効設定に転送の指定が無ければ、その旨を stderr に出して成功で終わる（テスト: "kt-dev-up stops after port forwarding"）（起源: `0093-host-tools-command-rename`）
 - `kt-dev-shell` は、起動中で secret が注入済みのコンテナにだけ対話シェルを開く。そうでなければ起動も注入もせず、`kt-dev-up` を案内して非ゼロで終わる（テスト: "kt-dev-shell does not start or inject"）（起源: `0093-host-tools-command-rename`）
 - ssh のホスト名は、明示指定があればそれ、無ければプロジェクト名を**そのまま**使う。サフィックスを剥がさない（テスト: "[$s] the ssh host keeps the full -p value ('myproj-dev'), not a stripped 'myproj'"）
 - port forwarding は渡された名前を逐語で ssh に渡し、接頭辞を足さない。既存の master を落としてから新しいセッションを張る
@@ -266,23 +266,25 @@
 - broker の差し替え点以外の旧名の関数は、下位スクリプトを起動せず、新しい名前を stderr に示して非ゼロで終わる（テスト: "old names point to the new names and fail"）（起源: `0093-host-tools-command-rename`）
 - 旧名の broker 関数が定義されているとき、broker を使うコマンドは broker を起動せず、新しい名前を示して非ゼロで終わる（テスト: "an old broker override is refused, not ignored"）（起源: `0093-host-tools-command-rename`）
 
-### 14. `host-tools/tests/dock.test.sh` — `host-tools/dock.sh`
+### 14. `host-tools/tests/dev-container.test.sh` — `host-tools/dev-container.sh`
 
 起源: `0010-ledger-host-entry`
 
-- compose プロジェクトの指定が無ければ、モードに依らずコンテナ探索を一切行わずに非ゼロ終了し、欠けているオプションを名指しする（`--secrets-ok` と引数なしの呼び出しで確認）
+- compose プロジェクトの指定が無ければ、モードに依らずコンテナ探索を一切行わずに非ゼロ終了し、欠けているオプションを名指しする（`check` で確認）
 - コンテナは compose のプロジェクトラベルとサービスラベル（既定は dev）の二つで引く。0件と2件以上はそれぞれの理由を述べて非ゼロ終了し、どちらも起動状態の問い合わせへ進まない（テスト: "more than one matching container fails"）
-- モードを指定するオプションを2つ同時に渡すと、コンテナ探索より前に非ゼロ終了し、衝突した両方の名前を出す
-- 停止中のコンテナに対する標準入出力モードは、起動せずに非ゼロで終わり、stdout に何も出さず、stderr にホスト側で打つ起動コマンドを示す（テスト: "--stdio does not start a stopped container"）
-- 標準入出力モードは secret 未注入のとき 1 で止まり、stdout に1バイトも出さず、sshd を起動しない。stderr の案内にはホスト側で打つ起動コマンドを示す（テスト: "--stdio does not exec sshd-inetd when secrets are missing"）
-- 標準入出力モードは secret 注入済みのとき、絶対パスで sshd を起動する。フォールバック先の候補は持たない。見つからなければ明示的に失敗する方が、別の sshd が起動して原因の遠いエラーになるより良いという判断である
-- 起動確認モードは、対象サービスと同じ project の全コンテナが起動中で secret が注入済みなら、どのコンテナも停止・起動せずに 0 を返す（テスト: "--ensure-running leaves a ready project untouched"）
-- 起動確認モードは、対象サービスと同じ project の全コンテナが起動中で secret が注入済み、という条件が揃わなければ、project の全コンテナを停止し、対象サービス以外を先に、対象サービスを最後に起動し、`devcontainer.json` の起動時のコマンドを走らせ、対象サービスに egress-guard の firewall が適用されていることを確かめてから 0 を返す。起動時のコマンドに失敗したとき、または firewall が適用されていないときは非ゼロで終わる。固定しているのは適用の有無までで、firewall の中身は見ない。いずれも stdout は空である（テスト: "--ensure-running restarts the project, then runs the start commands"、"--ensure-running fails when the start commands fail"、"--ensure-running fails when the firewall is not in place"）（起源: `0094-dev-up-devcontainer-cli`）
-- devcontainer CLI が無いとき、または作成元のワークスペースがホストに見つからないとき、起動確認モードはどのコンテナも止めずに非ゼロで終わり、対処を stderr に示す（テスト: "--ensure-running stops nothing when it cannot run the start commands"）（起源: `0094-dev-up-devcontainer-cli`）
+- 停止中のコンテナに対する `stdio` は、起動せずに非ゼロで終わり、stdout に何も出さず、stderr にホスト側で打つ起動コマンドを示す（テスト: "stdio does not start a stopped container"）
+- `stdio` は secret 未注入のとき 1 で止まり、stdout に1バイトも出さず、sshd を起動しない。stderr の案内にはホスト側で打つ起動コマンドを示す（テスト: "stdio does not exec sshd-inetd when secrets are missing"）
+- `stdio` は secret 注入済みのとき、絶対パスで sshd を起動する。フォールバック先の候補は持たない。見つからなければ明示的に失敗する方が、別の sshd が起動して原因の遠いエラーになるより良いという判断である
+- `up` は、対象サービスと同じ project の全コンテナが起動中で secret が注入済みなら、どのコンテナも停止・起動せずに 0 を返す（テスト: "up leaves a ready project untouched"）
+- `up` は、対象サービスと同じ project の全コンテナが起動中で secret が注入済み、という条件が揃わなければ、project の全コンテナを停止し、対象サービス以外を先に、対象サービスを最後に起動し、`devcontainer.json` の起動時のコマンドを走らせ、対象サービスに egress-guard の firewall が適用されていることを確かめてから 0 を返す。起動時のコマンドに失敗したとき、または firewall が適用されていないときは非ゼロで終わる。固定しているのは適用の有無までで、firewall の中身は見ない。いずれも stdout は空である（テスト: "up restarts the project, then runs the start commands"、"up fails when the start commands fail"、"up fails when the firewall is not in place"）（起源: `0094-dev-up-devcontainer-cli`）
+- devcontainer CLI が無いとき、または作成元のワークスペースがホストに見つからないとき、`up` はどのコンテナも止めずに非ゼロで終わり、対処を stderr に示す（テスト: "up stops nothing when it cannot run the start commands"）（起源: `0094-dev-up-devcontainer-cli`）
 - secret 判定を行う下位コマンドは、Windows 経路のための環境変数を受け取る
 - 引数なし・未知のオプションは非ゼロ終了し、stdout は空で、使い方を stderr に出す
 - 素の位置引数は、未知のオプションとは区別した文言で、コンテナ探索の前に非ゼロ終了する
 - ヘルプは 0 で終わり、使い方を stderr に出して stdout は空に保つ。コンテナ探索は行わない。全モードで stdout を汚さない規律の一部である
+- `dev-container.sh` は、サブコマンドが無いとき、または知らないサブコマンドを渡されたとき、コンテナ探索の前に非ゼロで終わり、使い方を stderr に出す。stdout は空である（テスト: "a missing or unknown subcommand prints usage and fails"）（起源: `0096-dock-sh-rename`）
+- 旧名の `dock.sh` に `--stdio` を付けた呼び出しは、新しい書き方を stderr に示し、`dev-container.sh stdio` と同じ動作をする。自身は stdout に何も出さず、stdin も読まない。symlink 経由で呼んでも変わらない（テスト: "dock.sh --stdio hands over to dev-container.sh and keeps stdout clean"、"dock.sh --stdio works through a symlink"）（起源: `0096-dock-sh-rename`）
+- 旧名の `dock.sh` を `--stdio` 無しで呼ぶと、コンテナに触れず、`kt-dev-up` と `kt-dev-shell` を stderr に案内して非ゼロで終わる（テスト: "dock.sh without --stdio points to the kt- commands and fails"）（起源: `0096-dock-sh-rename`）
 
 ### 15. `host-tools/tests/dev-inject.test.sh` — `host-tools/dev-inject.sh`
 
@@ -675,7 +677,8 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 
 **D. ホストと利用側リポジトリへ配布されるテンプレート**
 - `host-tools/karakuri.sh` — シェルへ source する関数集
-- `host-tools/dock.sh`、`host-tools/prod-run.sh`、`host-tools/dev-inject.sh`、`host-tools/dev-rebuild.sh`、`host-tools/host-run.sh`
+- `host-tools/dock.sh`（旧名の `--stdio` の中継）
+- `host-tools/dev-container.sh`、`host-tools/prod-run.sh`、`host-tools/dev-inject.sh`、`host-tools/dev-rebuild.sh`、`host-tools/host-run.sh`
 - `host-tools/broker-bitwarden.sh`、`host-tools/broker-macos-keychain.sh`、`host-tools/broker-macos-keychain-set.sh`
 - `host-tools/loopback-setup.sh` と `host-tools/loopback/` の daemon・plist
 - `host-tools/proxy-log-setup.sh` と `host-tools/proxy-log/` の export job・plist

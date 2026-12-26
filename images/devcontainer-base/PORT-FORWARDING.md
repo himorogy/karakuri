@@ -50,7 +50,7 @@ Host devc-<your-project>-dev
   LocalForward 127.0.1.1:<port> localhost:<port>
 
 Host devc-*
-  ProxyCommand ~/.config/karakuri/host-tools/dock.sh -p %h --stdio
+  ProxyCommand ~/.config/karakuri/host-tools/dev-container.sh stdio -p %h
   User node
   IdentityFile ~/.ssh/keys/<your-key>
   IdentitiesOnly yes
@@ -64,7 +64,7 @@ Host devc-*
   UserKnownHostsFile /dev/null
 ```
 
-上の雛形では、`Host` の別名（`devc-<your-project>-dev`）と `HostName`（= dock.sh へ渡る compose project 名そのもの、`<your-project>-dev`）は `devc-` の分だけ異なります。`kt-dev-up` は `-H` を省略すると `-p` に渡した値をそのまま ssh Host として使うため、この雛形のままでは `-H` を省略できません。省略すると `ssh -G <your-project>-dev` を引いてしまい、`Host devc-<your-project>-dev` のブロックに当たらず、「転送を持たないホスト」として port forwarding が飛ばされます。
+上の雛形では、`Host` の別名（`devc-<your-project>-dev`）と `HostName`（= dev-container.sh へ渡る compose project 名そのもの、`<your-project>-dev`）は `devc-` の分だけ異なります。`kt-dev-up` は `-H` を省略すると `-p` に渡した値をそのまま ssh Host として使うため、この雛形のままでは `-H` を省略できません。省略すると `ssh -G <your-project>-dev` を引いてしまい、`Host devc-<your-project>-dev` のブロックに当たらず、「転送を持たないホスト」として port forwarding が飛ばされます。
 
 雛形どおりに使うときは、`kt-dev-up -p <compose-project> -H devc-<compose-project>` のように `-H` へ別名をそのまま渡してください（[example/README.md](../../example/README.md) の `dev-up` 関数はこの形です）。`-H` は `-p` から独立に指定でき、`ssh -G` の検査・`kt-port-forward` の呼び出し先の両方に使われます。渡す値は完全な ssh Host 名です（`kt-dev-up` / `kt-port-forward` は `devc-` のような接頭辞を補いません）。
 
@@ -72,11 +72,11 @@ Host devc-*
 
 接続は `ssh devc-<your-project>-dev` です。転送を張り直すときは `kt-port-forward devc-<your-project>-dev` を使います（古い master を落としてから繋ぎ直します）。
 
-上の `Host devc-*` とワイルドカード `%h` の組み合わせは、別名を `HostName`（compose project 名）と揃える運用が前提です。別名を自由にしつつ `HostName` を compose project 名から切り離したい場合、`ProxyCommand` の `-p` へ compose project 名をリテラルで書けば `%h` の結合が外れます。このブロックは既存の `Host devc-*`（上の設定例）より前に置いてください。ssh は各キーで最初に見つかった指定が勝つため、後ろに置くと `devc-*` の `ProxyCommand ... -p %h` が勝ち、`dock.sh` が `devc-<your-alias>` という誤った project 名で呼ばれます。
+上の `Host devc-*` とワイルドカード `%h` の組み合わせは、別名を `HostName`（compose project 名）と揃える運用が前提です。別名を自由にしつつ `HostName` を compose project 名から切り離したい場合、`ProxyCommand` の `-p` へ compose project 名をリテラルで書けば `%h` の結合が外れます。このブロックは既存の `Host devc-*`（上の設定例）より前に置いてください。ssh は各キーで最初に見つかった指定が勝つため、後ろに置くと `devc-*` の `ProxyCommand ... -p %h` が勝ち、`dev-container.sh` が `devc-<your-alias>` という誤った project 名で呼ばれます。
 
 ```
 Host devc-<your-alias>
-  ProxyCommand ~/.config/karakuri/host-tools/dock.sh -p <compose-project> --stdio
+  ProxyCommand ~/.config/karakuri/host-tools/dev-container.sh stdio -p <compose-project>
   # プロジェクトのポート一覧に合わせて列挙する
   LocalForward 127.0.1.1:4588 localhost:4588
   LocalForward 127.0.1.1:<port> localhost:<port>
@@ -95,11 +95,11 @@ Host devc-<your-alias>
 
 `ProxyCommand` のパスは、ホスト側ツール一式を clone した場所に合わせてください。上の例は `karakuri.sh` を `~/.config/karakuri/.../host-tools/karakuri.sh` から source する場合の隣です。入手方法は [host-tools/README.md](../../host-tools/README.md) を参照してください。
 
-**ここに `kt-dev-shell` とは書けません。** `ssh` は `ProxyCommand` を `/bin/sh -c` で起動するため、`karakuri.sh` が `source` で定義した関数はそこから見えません。同じ `dock.sh` の対話シェル側は `kt-dev-shell -p <compose-project>` で呼べますが（起動と注入は `kt-dev-up`。利用者側に置く短い関数の作り方は [example/README.md](../../example/README.md) の「dev の起動」を参照）、`ProxyCommand` は関数を経由できません。
+**ここに `kt-dev-shell` とは書けません。** `ssh` は `ProxyCommand` を `/bin/sh -c` で起動するため、`karakuri.sh` が `source` で定義した関数はそこから見えません。同じ `dev-container.sh` の対話シェル側は `kt-dev-shell -p <compose-project>` で呼べますが（起動と注入は `kt-dev-up`。利用者側に置く短い関数の作り方は [example/README.md](../../example/README.md) の「dev の起動」を参照）、`ProxyCommand` は関数を経由できません。
 
-`dock.sh` は実行ファイルなので、`host-tools` を `PATH` に入れていれば `ProxyCommand dock.sh -p %h --stdio` とも書けます。ただし `ssh` を起動する側の環境の `PATH` に依存します（対話シェルから打つ分には効きますが、GUI アプリや別ツールが `ssh` を起動する経路では違う `PATH` になります）。**絶対パスを勧めます。**
+`dev-container.sh` は実行ファイルなので、`host-tools` を `PATH` に入れていれば `ProxyCommand dev-container.sh stdio -p %h` とも書けます。ただし `ssh` を起動する側の環境の `PATH` に依存します（対話シェルから打つ分には効きますが、GUI アプリや別ツールが `ssh` を起動する経路では違う `PATH` になります）。**絶対パスを勧めます。**
 
-`HostName` は DNS では引かれません。`ProxyCommand` の `%h` に展開されて `dock.sh -p` へ渡る値になるだけです。`dock.sh` はこの値をそのまま compose project 名として使い、`com.docker.compose.project` と `com.docker.compose.service` のラベルでコンテナを引きます（`<your-project>-dev` のような組み立ては `dock.sh` 側ではもう行わないので、`HostName` に compose project 名そのものを書きます）。**`docker-compose.yaml` の `name:` が `HostName` と同じ値である必要があります**（雛形のとおりであれば `<your-project>-dev` で合っています）。`container_name` の書き方には依存しません。
+`HostName` は DNS では引かれません。`ProxyCommand` の `%h` に展開されて `dev-container.sh` の `-p` へ渡る値になるだけです。`dev-container.sh` はこの値をそのまま compose project 名として使い、`com.docker.compose.project` と `com.docker.compose.service` のラベルでコンテナを引きます（`<your-project>-dev` のような組み立ては `dev-container.sh` 側ではもう行わないので、`HostName` に compose project 名そのものを書きます）。**`docker-compose.yaml` の `name:` が `HostName` と同じ値である必要があります**（雛形のとおりであれば `<your-project>-dev` で合っています）。`container_name` の書き方には依存しません。
 
 `LocalForward` の転送先 `localhost` はコンテナ内で解決されます。
 
@@ -181,7 +181,7 @@ devcontainer が Windows の docker で動いている場合も、上の `ProxyC
 
 ```
 Host devc-win-<your-project>
-    ProxyCommand ssh <windows-host> <dock.sh の絶対パス> -p <your-project>-dev --stdio
+    ProxyCommand ssh <windows-host> <dev-container.sh の絶対パス> stdio -p <your-project>-dev
     LocalForward 3000 localhost:3000
     ControlMaster auto
     ControlPath ~/.ssh/cm-%n
@@ -191,7 +191,7 @@ Host devc-win-<your-project>
 
 このブロックは既存の `Host devc-*`（上の「1. `~/.ssh/config`」参照）より前に置いてください。ssh は各キーで最初に見つかった指定が勝つため、後ろに置くと `devc-*` の `ProxyCommand` が勝って 1 ホップになりません。逆にこのブロックは `User` / `IdentityFile` / `StrictHostKeyChecking` / `UserKnownHostsFile` を持たないので、`devc-*` からの継承を前提にしています。
 
-`LocalForward` は mac 側の 1 段だけで済みます。`ProxyCommand ssh <windows-host> <dock.sh の絶対パス> -p <your-project>-dev --stdio` は既定シェルのまま SSH トランスポートが成立することを実機で確認済みです（`bash -lc` で包む必要はありません）。`dock.sh` は実行ファイルで絶対パス指定なので、`ssh <host> <command>` の非対話・非ログイン経路でも PATH に依存せず素通しできます。パスはホスト側ツール一式を clone した Windows 側の場所に合わせてください（上の「1. `~/.ssh/config`」と同じ理由で絶対パスを勧めます）。
+`LocalForward` は mac 側の 1 段だけで済みます。`ProxyCommand ssh <windows-host> <dev-container.sh の絶対パス> stdio -p <your-project>-dev` は既定シェルのまま SSH トランスポートが成立することを実機で確認済みです（`bash -lc` で包む必要はありません）。`dev-container.sh` は実行ファイルで絶対パス指定なので、`ssh <host> <command>` の非対話・非ログイン経路でも PATH に依存せず素通しできます。パスはホスト側ツール一式を clone した Windows 側の場所に合わせてください（上の「1. `~/.ssh/config`」と同じ理由で絶対パスを勧めます）。
 
 接続を張るのは常に mac（外側）で、コンテナ側から穴を開けません。コンテナ起点の `ssh -R` は egress-guard の allowlist に載っていない宛先へは通らないため成立せず、通すには宛先を明示的に許可することになります。
 
@@ -214,11 +214,11 @@ secret の注入は Windows 側で行います。`kt-dev-up` は broker をコ�
 kt-dev-up -p <your-project>-dev -b <your-project>
 ```
 
-`--stdio` は未注入なら fail closed で終了するため、これを忘れると mac 側には「secret が無い」という明示的なエラーが返ります。
+`stdio` は未注入なら fail closed で終了するため、これを忘れると mac 側には「secret が無い」という明示的なエラーが返ります。
 
 `kt-dev-up` は内部に転送を張る段を持ちますが、それは実行ホスト（Windows）の `~/.ssh/config` を見て Windows 側から張るものです。上の 2 行の手順で mac 側に別セッションを立てているのはこれとは別物で、mac のブラウザからコンテナへ届く転送は mac の ssh が張ります。Windows 側でその名前（`-H` 省略時は `<your-project>-dev`）に `LocalForward` が無ければ「転送を持たないホスト」として飛ばされ、その旨の 1 行が出ます。`-H` を渡しても実行ホストは変わらないため、Windows 側で `-H` に mac の Host 別名を渡しても、`ssh -G` を評価するのも `ssh -fN` を打つのも Windows のままです。
 
-`ProxyCommand` の中で注入は代行できません。`ssh <windows-host> 'kt-dev-up -p <your-project>-dev -b <your-project> && dock.sh ... --stdio'` の形は、`kt-dev-up` の出力が `ProxyCommand` の stdout に混ざって SSH トランスポートを壊すことと、注入が求める認可（パスワード / 生体認証）に非対話の `ProxyCommand` が応答できないことの 2 つで成立しません。
+`ProxyCommand` の中で注入は代行できません。`ssh <windows-host> 'kt-dev-up -p <your-project>-dev -b <your-project> && dev-container.sh stdio ...'` の形は、`kt-dev-up` の出力が `ProxyCommand` の stdout に混ざって SSH トランスポートを壊すことと、注入が求める認可（パスワード / 生体認証）に非対話の `ProxyCommand` が応答できないことの 2 つで成立しません。
 
 2 段を 1 コマンドにまとめたい場合は、mac 側に注入 → 転送 → 接続を並べる薄い関数を置いてください。
 
@@ -234,13 +234,13 @@ win-dock() {
 }
 ```
 
-`dock.sh` と `kt-dev-up` では、リモートでの呼び出し方が非対称です。`dock.sh` は実行ファイルの絶対パス指定なので `ssh <windows-host> <dock.sh の絶対パス> ...` とそのまま書けますが、`kt-dev-up` は `karakuri.sh` が `source` で定義する関数なので、`ssh <host> <command>` の非対話・非ログイン経路には存在しません。`bash -lc '...'` を 1 つの引数としてリモートへ渡し（上の例のようにクォートを 2 段重ねます）、login shell として `~/.bash_profile`（[host-tools/README.md](../../host-tools/README.md) 参照）を読ませて関数を見えるようにする必要があります（実機で確認済み）。この形はリモート側のシェルが単引用符を剥がすことに依存する二段構えで、実測した環境は Windows の OpenSSH の `DefaultShell` に Git Bash の `bash.exe` が設定されたものです。
+`dev-container.sh` と `kt-dev-up` では、リモートでの呼び出し方が非対称です。`dev-container.sh` は実行ファイルの絶対パス指定なので `ssh <windows-host> <dev-container.sh の絶対パス> ...` とそのまま書けますが、`kt-dev-up` は `karakuri.sh` が `source` で定義する関数なので、`ssh <host> <command>` の非対話・非ログイン経路には存在しません。`bash -lc '...'` を 1 つの引数としてリモートへ渡し（上の例のようにクォートを 2 段重ねます）、login shell として `~/.bash_profile`（[host-tools/README.md](../../host-tools/README.md) 参照）を読ませて関数を見えるようにする必要があります（実機で確認済み）。この形はリモート側のシェルが単引用符を剥がすことに依存する二段構えで、実測した環境は Windows の OpenSSH の `DefaultShell` に Git Bash の `bash.exe` が設定されたものです。
 
 転送が張れないときに「警告に留めて入る」が単純には成立しない点に注意してください。上の設定は `ExitOnForwardFailure yes` を持つため、転送先のポートが bind できない状態では `ssh devc-win-<your-project>` そのものが `Could not request local forwarding.` で失敗し、**入れません**。通常経路で転送が張れなくても入れる（`kt-dev-up` は非ゼロで終わりますが、起動と注入は済んでいるので `kt-dev-shell` で入れます）のは、`docker exec` で入る経路と転送が別プロセスだからです。1 ホップ経路は同じ ssh セッションなのでこの前提が無く、入る側だけを通すには `-o ClearAllForwardings=yes` で転送を外して繋ぎ直す必要があります。`win-dock` はこれを行っています。`ExitOnForwardFailure` を `no` に緩めて済ませないでください——それを外すと `kt-port-forward` が転送の失敗を検出できなくなります（転送が無いまま master だけ残り、成功したように見えます）。この関数は規約の吸収と同じ扱いで利用者側に置くもので、karakuri の配布物には入りません。
 
 ### 作業ディレクトリを固定する
 
-この経路では `-w` は使えません。`--stdio` はコンテナ内の sshd を起動するだけで、ログイン後の作業ディレクトリは sshd とログインシェルが決めます。
+この経路では `-w` は使えません。`stdio` はコンテナ内の sshd を起動するだけで、ログイン後の作業ディレクトリは sshd とログインシェルが決めます。
 
 固定したい場合は、`win-dock` の接続段——通常の `ssh "devc-win-$1"`（`if` 側）と、転送が失敗したときのフォールバック `ssh -o ClearAllForwardings=yes "devc-win-$1"`（`else` 側）——の両方に `-o RequestTTY=yes -o RemoteCommand="cd <workspace> && exec zsh -l"` を渡してください。片方だけに付けると、転送が失敗した回だけ作業ディレクトリが home に戻ります。
 
@@ -380,7 +380,7 @@ macOS で loopback エイリアスが張られていません。`kt-loopback add
 
 `ProxyCommand` がラッパー（`/usr/local/sbin/sshd-inetd`）を経由していないか、コンテナがラッパーを持たない古いイメージから作られています。`docker exec -u root <container> ls -l /usr/local/sbin/sshd-inetd` で確認してください。
 
-その場しのぎは `docker exec -u root <container> mkdir -p /run/sshd` ですが、`/run` は tmpfs なのでコンテナを再起動するたびに消えます。イメージを更新して、`ProxyCommand` を `dock.sh` に揃えるのが恒久策です。
+その場しのぎは `docker exec -u root <container> mkdir -p /run/sshd` ですが、`/run` は tmpfs なのでコンテナを再起動するたびに消えます。イメージを更新して、`ProxyCommand` を `dev-container.sh stdio` に揃えるのが恒久策です。
 
 ## プロジェクト側で定めること
 

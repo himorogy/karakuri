@@ -14,7 +14,7 @@
 # コンテナが相互に名前解決して到達できる。
 #
 # 末尾の -dev は推奨規約であり、外せない制約ではない。ホスト側ツール
-# （karakuri.sh の関数群・dock.sh）はこの値を引数で受け取るだけで、組み立てない
+# （karakuri.sh の関数群・dev-container.sh）はこの値を引数で受け取るだけで、組み立てない
 # （組み立ては利用者側の短い関数の役目。example/README.md の「dev の起動」参照）。
 # コンテナを引くのはコンテナ名ではなく compose が焼き込むラベル
 # (com.docker.compose.project)。prod 側は prod-<repo> なので、-dev を付けて

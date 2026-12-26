@@ -41,7 +41,7 @@ workspace の中に置くと、そこに常駐する LLM エージェントが�
 **コンテナへ入る**
 
 - `kt-dev-shell` — 起動・注入済みの dev container へ入る（起動も注入もしない）
-- `dock.sh` — `kt-dev-up` / `kt-dev-shell` が呼ぶ実行ファイルで、シェル関数を見ない ssh の `ProxyCommand` からは絶対パスでこちらを呼ぶ
+- `dev-container.sh` — `kt-dev-up` / `kt-dev-shell` が呼ぶ実行ファイルで、シェル関数を見ない ssh の `ProxyCommand` からは絶対パスでこちらを呼ぶ
 
 **転送と名前解決**
 
@@ -55,7 +55,7 @@ workspace の中に置くと、そこに常駐する LLM エージェントが�
 
 ## 旧名との対応
 
-公開する関数の接頭辞は `karakuri-` から `kt-`（karakuri tools の略）へ変わった。
+公開する関数の接頭辞は `karakuri-` から `kt-`（karakuri tools の略）へ、`dock.sh` は `dev-container.sh` へ変わった。
 
 | 旧名 | 新名 |
 | --- | --- |
@@ -70,9 +70,13 @@ workspace の中に置くと、そこに常駐する LLM エージェントが�
 | `karakuri-help` | `kt-help` |
 | `karakuri-broker-command` | `kt-broker-command` |
 | `karakuri-broker-env` | `kt-broker-env` |
+| `dock.sh ... --stdio` | `dev-container.sh stdio ...` |
 
 broker の 2 つを除く旧名は、新しい名前を示して非ゼロで終わる。
-これらは次のメジャー版で消す。
+例外は `dock.sh` の `--stdio` 付きの呼び出しで、新しい書き方を示したうえで `dev-container.sh stdio` へ中継する。
+`~/.ssh/config` の `ProxyCommand` は `dev-container.sh stdio -p %h` の形へ書き換える。
+`--stdio` を付けない `dock.sh` は、`kt-dev-up` と `kt-dev-shell` を案内して非ゼロで終わる。
+旧名の関数と `dock.sh` のファイルは、次のメジャー版で消す。
 `karakuri-broker-command` / `karakuri-broker-env` を再定義している場合は新名へ改める。旧名の定義が残っていると、broker を使うコマンドは止まる。
 
 ## 推奨の使い方
@@ -178,7 +182,7 @@ dev container の `/run/secrets` は tmpfs で、コンテナを起動するた�
 
 **どう動くか**
 SSH port forwarding（`kt-port-forward`）を使う場合は、`~/.ssh/config` の設定と、初回 1 回の `kt-loopback install` が要る。
-設定の書き方と、`ProxyCommand` に `dock.sh` の絶対パスを書く理由は [`images/devcontainer-base/PORT-FORWARDING.md`](../images/devcontainer-base/PORT-FORWARDING.md) にある。
+設定の書き方と、`ProxyCommand` に `dev-container.sh` の絶対パスを書く理由は [`images/devcontainer-base/PORT-FORWARDING.md`](../images/devcontainer-base/PORT-FORWARDING.md) にある。
 
 停止は自由だが、起動は `kt-dev-up`（または devcontainer CLI）で行う。
 それ以外で起動した dev は、次の `kt-dev-up` で再起動される。
@@ -199,7 +203,7 @@ secret 未注入なので再起動になり、`postCreateCommand` が途中で�
 さらに、`kt-dev-up` が呼ぶ CLI が、残りの作成時のコマンドを走らせうる。
 
 **保証**
-[`tests/dev-inject.test.sh`](./tests/dev-inject.test.sh)、[`tests/dock.test.sh`](./tests/dock.test.sh)、[`tests/loopback-setup.test.sh`](./tests/loopback-setup.test.sh)、[`tests/karakuri.test.sh`](./tests/karakuri.test.sh)。
+[`tests/dev-inject.test.sh`](./tests/dev-inject.test.sh)、[`tests/dev-container.test.sh`](./tests/dev-container.test.sh)、[`tests/loopback-setup.test.sh`](./tests/loopback-setup.test.sh)、[`tests/karakuri.test.sh`](./tests/karakuri.test.sh)。
 `postStartCommand` の全項目が走ることと、`kt-dev-up` がワークスペースに書かれたコマンドをホストで実行しないことは未検証の約束である（起源 `0094-dev-up-devcontainer-cli`）。
 この「ホストで実行しない」は `kt-dev-up` だけの約束で、`kt-dev-rebuild` には当てはまらない。
 

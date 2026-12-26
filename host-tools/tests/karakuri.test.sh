@@ -167,22 +167,15 @@ exit "${FAKE_IFCONFIG_EXIT_CODE:-0}"
 FAKE_IFCONFIG
 chmod +x "$FAKE_BIN_DIR/ifconfig"
 
-# --- フェイク dock.sh / loopback-setup.sh -------------------------------------------
+# --- フェイク dev-container.sh / loopback-setup.sh -------------------------------------------
 # 記録の仕方は dev-inject.sh のフェイクと同じ。
 #
-# dock.sh はモードごとに挙動と終了コードを分ける。呼ばれるたびに
+# dev-container.sh はモード（サブコマンド）ごとに挙動と終了コードを分ける。呼ばれるたびに
 # FAKE_SEQUENCE_LOG へ `dock:<mode>` を追記する。dev-inject.sh・ssh のフェイク
 # も同じログへ追記するので、kt-dev-up の呼び出し順を突き合わせて確認できる。
-cat >"$FAKE_BIN_DIR/dock.sh" <<'FAKE_DOCK'
+cat >"$FAKE_BIN_DIR/dev-container.sh" <<'FAKE_DOCK'
 #!/usr/bin/env bash
-mode="default"
-for arg in "$@"; do
-	case "$arg" in
-	--ensure-running) mode="ensure-running" ;;
-	--secrets-ok) mode="secrets-ok" ;;
-	--stdio) mode="stdio" ;;
-	esac
-done
+mode="${1:-}"
 
 [ -z "${FAKE_SEQUENCE_LOG:-}" ] || printf 'dock:%s %s\n' "$mode" "$*" >>"$FAKE_SEQUENCE_LOG"
 
@@ -190,12 +183,12 @@ printf '%s\n' "$@" >"${FAKE_ARGV_FILE:?}"
 env >"${FAKE_ENV_FILE:?}"
 
 case "$mode" in
-ensure-running) exit "${FAKE_DOCK_ENSURE_EXIT_CODE:-0}" ;;
-secrets-ok) exit "${FAKE_DOCK_SECRETS_OK_EXIT_CODE:-0}" ;;
+up) exit "${FAKE_DOCK_ENSURE_EXIT_CODE:-0}" ;;
+check) exit "${FAKE_DOCK_SECRETS_OK_EXIT_CODE:-0}" ;;
 *) exit "${FAKE_DOCK_EXIT_CODE:-0}" ;;
 esac
 FAKE_DOCK
-chmod +x "$FAKE_BIN_DIR/dock.sh"
+chmod +x "$FAKE_BIN_DIR/dev-container.sh"
 
 cat >"$FAKE_BIN_DIR/loopback-setup.sh" <<'FAKE_LOOPBACK_SETUP'
 #!/usr/bin/env bash
@@ -283,7 +276,7 @@ SHELL_UNDER_TEST=bash
 # 正常系の環境をまとめて張る。個々のテストで一部だけ上書き/unset する。
 reset_env() {
 	# 一時ファイル名は $$（実行間）と単調増加のカウンタ（実行内）で分離する。
-	# $RANDOM を使わない理由は dock.test.sh の reset_env。
+	# $RANDOM を使わない理由は dev-container.test.sh の reset_env。
 	_case_seq=$((${_case_seq:-0} + 1))
 	export KARAKURI_SH="$FAKE_BIN_DIR/karakuri.sh"
 	export KARAKURI_PROD_COMPOSE="$COMPOSE_PINNED"
@@ -304,7 +297,7 @@ reset_env() {
 	export FAKE_PS_EXIT_CODE=0
 	export FAKE_EXEC_EXIT_CODE=0
 
-	# dock.sh フェイクの既定はどのモードも成功（secrets は注入済み扱いで
+	# dev-container.sh フェイクの既定はどのモードも成功（secrets は注入済み扱いで
 	# dev-inject を呼ばない）。
 	unset FAKE_DOCK_EXIT_CODE FAKE_DOCK_ENSURE_EXIT_CODE FAKE_DOCK_SECRETS_OK_EXIT_CODE
 
@@ -817,15 +810,15 @@ kt-broker-command() { printf "/opt/other-broker\n"; }' \
 	fi
 
 	# --- kt-dev-up: オーケストレーション ------------------------------------------
-	echo "[$s] kt-dev-up calls dock.sh with -p/-s verbatim, never assembling names"
+	echo "[$s] kt-dev-up calls dev-container.sh with -p/-s verbatim, never assembling names"
 	reset_env
 	run_case kt-dev-up -p myproj-dev -s worker
 
 	assert_rc_zero "[$s] kt-dev-up succeeds on the happy path"
-	assert_sequence_has "dock:ensure-running -p myproj-dev -s worker --ensure-running" \
-		"[$s] dock.sh --ensure-running receives -p/-s verbatim"
-	assert_sequence_has "dock:secrets-ok -p myproj-dev -s worker --secrets-ok" \
-		"[$s] dock.sh --secrets-ok receives -p/-s verbatim"
+	assert_sequence_has "dock:up up -p myproj-dev -s worker" \
+		"[$s] dev-container.sh up receives -p/-s verbatim"
+	assert_sequence_has "dock:check check -p myproj-dev -s worker" \
+		"[$s] dev-container.sh check receives -p/-s verbatim"
 
 	echo "[$s] kt-dev-up stops after port forwarding"
 	reset_env
@@ -834,15 +827,15 @@ kt-broker-command() { printf "/opt/other-broker\n"; }' \
 	run_case kt-dev-up -p myproj
 
 	assert_rc_zero "[$s] the happy path with port forwarding succeeds"
-	assert_sequence_order "dock:ensure-running" "dock:secrets-ok" \
-		"[$s] ensure-running runs before secrets-ok"
-	assert_sequence_order "dock:secrets-ok" "dev-inject" \
-		"[$s] dev-inject runs only after secrets-ok is checked"
+	assert_sequence_order "dock:up" "dock:check" \
+		"[$s] up runs before check"
+	assert_sequence_order "dock:check" "dev-inject" \
+		"[$s] dev-inject runs only after check"
 	assert_sequence_order "dev-inject" "ssh:-G" \
 		"[$s] the port-forward check runs only after dev-inject finishes"
 	assert_sequence_order "ssh:-G" "ssh:-fN" \
 		"[$s] the forward is started after the check"
-	assert_sequence_lacks "dock:default" \
+	assert_sequence_lacks "dock:shell" \
 		"[$s] kt-dev-up does not open an interactive shell"
 
 	# ここがずれると PORT-FORWARDING.md / example/README.md が案内する ssh
@@ -877,8 +870,8 @@ kt-broker-command() { printf "/opt/other-broker\n"; }' \
 	assert_sequence_lacks "ssh:-fN" \
 		"[$s] 'ssh -fN' is never invoked for a host with no LocalForward"
 	assert_sequence_lacks "dev-inject" \
-		"[$s] --secrets-ok succeeding means dev-inject is never called"
-	assert_sequence_lacks "dock:default" \
+		"[$s] check succeeding means dev-inject is never called"
+	assert_sequence_lacks "dock:shell" \
 		"[$s] skipping port forwarding does not open an interactive shell either"
 
 	reset_env
@@ -946,7 +939,7 @@ kt-broker-command() { printf "/opt/other-broker\n"; }' \
 		"[$s] DEV_COMPOSE_PROJECT stays the -p value when -b is set"
 	assert_env_has "BROKER_BW_ITEM=env/myproj/shared/dev,env/_common/dev,env/myproj/dev" \
 		"[$s] the broker item names are built from -b, not -p"
-	assert_sequence_lacks "-b myproj" "[$s] -b never reaches dock.sh"
+	assert_sequence_lacks "-b myproj" "[$s] -b never reaches dev-container.sh"
 
 	echo "[$s] kt-dev-up passes -s through to dev-inject as DEV_SERVICE"
 	reset_env
@@ -970,13 +963,13 @@ kt-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	assert_env_has "DEV_BROKER=/opt/other-broker-myproj" \
 		"[$s] the redefined kt-broker-command receives -b, not the -p value"
 
-	echo "[$s] kt-dev-up argument errors print usage and stop before touching dock.sh"
+	echo "[$s] kt-dev-up argument errors print usage and stop before touching dev-container.sh"
 	reset_env
 	run_case kt-dev-up
 
 	assert_rc_nonzero "[$s] kt-dev-up with no arguments fails"
 	assert_stderr_has "Usage:" "[$s] kt-dev-up with no arguments prints usage"
-	assert_not_invoked "$FAKE_SEQUENCE_LOG" "[$s] dock.sh is never invoked without -p"
+	assert_not_invoked "$FAKE_SEQUENCE_LOG" "[$s] dev-container.sh is never invoked without -p"
 
 	reset_env
 	run_case kt-dev-up -p
@@ -1000,9 +993,11 @@ kt-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 	run_case kt-dev-shell -p myproj-dev -s worker -w /workspaces/myproj
 
 	assert_rc_zero "[$s] kt-dev-shell succeeds on the happy path"
-	assert_sequence_has "dock:secrets-ok -p myproj-dev -s worker -w /workspaces/myproj --secrets-ok" \
-		"[$s] kt-dev-shell checks the container with -p/-s/-w verbatim"
-	assert_sequence_order "dock:secrets-ok" "dock:default -p myproj-dev -s worker -w /workspaces/myproj" \
+	assert_sequence_has "dock:check check -p myproj-dev -s worker" \
+		"[$s] kt-dev-shell checks the container with -p/-s verbatim"
+	assert_sequence_lacks "dock:check check -p myproj-dev -s worker -w" \
+		"[$s] kt-dev-shell does not pass -w to check"
+	assert_sequence_order "dock:check" "dock:shell shell -p myproj-dev -s worker -w /workspaces/myproj" \
 		"[$s] the interactive shell is opened after the check"
 	assert_sequence_lacks "ssh:" "[$s] kt-dev-shell does not touch port forwarding"
 
@@ -1013,36 +1008,36 @@ kt-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 
 	assert_rc_nonzero "[$s] kt-dev-shell fails on a stopped or uninjected container"
 	assert_stderr_has "kt-dev-up -p myproj" "[$s] the error points to kt-dev-up"
-	assert_sequence_lacks "dock:ensure-running" "[$s] kt-dev-shell does not start the container"
+	assert_sequence_lacks "dock:up" "[$s] kt-dev-shell does not start the container"
 	assert_sequence_lacks "dev-inject" "[$s] kt-dev-shell does not inject"
-	assert_sequence_lacks "dock:default" "[$s] no interactive shell is opened"
+	assert_sequence_lacks "dock:shell" "[$s] no interactive shell is opened"
 
-	echo "[$s] kt-dev-shell argument errors stop before touching dock.sh"
+	echo "[$s] kt-dev-shell argument errors stop before touching dev-container.sh"
 	local bad
 	for bad in "" "-p" "-p acme/app" "-p myproj -b myproj" "-p myproj up"; do
 		reset_env
 		# shellcheck disable=SC2016 # 展開するのは検査対象のシェル側
 		run_case eval "kt-dev-shell $bad"
 		assert_rc_nonzero "[$s] 'kt-dev-shell $bad' fails"
-		assert_not_invoked "$FAKE_SEQUENCE_LOG" "[$s] 'kt-dev-shell $bad' never invokes dock.sh"
+		assert_not_invoked "$FAKE_SEQUENCE_LOG" "[$s] 'kt-dev-shell $bad' never invokes dev-container.sh"
 	done
 
-	# -p の '/' 検査は、secret が注入済みで --secrets-ok が素通りする経路
+	# -p の '/' 検査は、secret が注入済みで check が素通りする経路
 	# （_karakuri_dev_inject を経由しない）でも掛かることを固定する。
 	reset_env
 	run_case kt-dev-up -p acme/app
 	assert_rc_nonzero "[$s] -p containing '/' fails even when secrets are already ok"
-	assert_not_invoked "$FAKE_SEQUENCE_LOG" "[$s] dock.sh is never invoked for a malformed -p value"
+	assert_not_invoked "$FAKE_SEQUENCE_LOG" "[$s] dev-container.sh is never invoked for a malformed -p value"
 
 	# スクリプトが無いときは _karakuri_tool のエラーで止まる。実行ビットを
 	# 落とすだけでは足りない（PATH を引く側は、シェルによっては実行ビットの
 	# 無いファイルも見つけてくる）ので、ファイルごと退避する。これで
 	# KARAKURI_TOOL_DIR 側と PATH 側の両方から同時に外れる。
 	reset_env
-	run_case_without_script dock.sh kt-dev-up -p myproj
+	run_case_without_script dev-container.sh kt-dev-up -p myproj
 
-	assert_rc_nonzero "[$s] kt-dev-up fails when dock.sh cannot be found"
-	assert_stderr_has "cannot find 'dock.sh'" "[$s] the error names dock.sh as the missing script"
+	assert_rc_nonzero "[$s] kt-dev-up fails when dev-container.sh cannot be found"
+	assert_stderr_has "cannot find 'dev-container.sh'" "[$s] the error names dev-container.sh as the missing script"
 
 	# 置いてあるが実行ビットが落ちている場合。ファイル自体は探索で見つかるので、
 	# 置き場所ではなく mode を名指しする分岐に入る必要がある。
@@ -1095,7 +1090,7 @@ kt-broker-command() { printf "/opt/other-broker-%s\n" "$2"; }' \
 		ok "[$s] loopback-setup.sh is called without arguments, leaving usage to the script"
 	fi
 
-	# ファイルごと退避する理由は、上の kt-dev-up の dock.sh 欠落の検査の直上。
+	# ファイルごと退避する理由は、上の kt-dev-up の dev-container.sh 欠落の検査の直上。
 	reset_env
 	run_case_without_script loopback-setup.sh kt-loopback list
 
