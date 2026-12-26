@@ -57,7 +57,7 @@ xattr -d com.apple.quarantine ~/.dev-broker/bw
 ### A-2. ホスト側に karakuri cli を導入
 
 - git 経由で取得
-  - `git clone --depth 1 --branch host-tools-v1.0.0 https://github.com/himorogy/karakuri.git ~/.config/karakuri`
+  - `git clone --depth 1 --branch host-tools-v3.0.0 https://github.com/himorogy/karakuri.git ~/.config/karakuri`
 - 下記を `.zshrc` に追加
 
 ```zsh
@@ -70,11 +70,24 @@ function dev-up() {
 function dev-shell() {
   kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"
 }
+function dev-rebuild() {
+  local dir
+  case "$1" in
+    my-app) dir="$HOME/src/my-app" ;;
+    *) echo "dev-rebuild: unknown project: $1" >&2; return 1 ;;
+  esac
+  kt-dev-rebuild "${@:2}" "$dir"
+}
 ```
+
+- `dev-rebuild` の `case` には、プロジェクト名と clone した場所の組を足す
+  - プロジェクトのフォルダにいるなら、`kt-dev-rebuild` をそのまま打てばよい
 
 - 初回 1 回だけ `kt-loopback install` を実行する
   - `/etc/hosts` の管理ブロックと、loopback 別名を再起動を跨いで張り直す LaunchDaemon を置く
   - sudo のパスワードを聞かれる
+- devcontainer CLI を導入する（Node 22.12 以上が要る。VSCode の拡張だけを使う場合も `kt-dev-up` と `kt-dev-rebuild` には要る）
+  - `npm install -g --ignore-scripts @devcontainers/cli@0.93.0`
 
 
 ### A-3. SSH 接続用鍵ペアの作成
@@ -152,10 +165,21 @@ GH_TOKEN=<個人の GH_TOKEN> # 必須：本レポジトリに限定した Fine-
 
 ### B-4. コンテナの立ち上げ
 
+最初にコンテナを作成します。プロジェクトのフォルダで `kt-dev-rebuild` を打ってください（`dev-rebuild <project>` でも同じです）。
+コンテナの作成後、次の手順で `dev-up <project>` を打ちます。
+
+`kt-dev-rebuild` は、ワークスペースの内容に従ってホストでコマンドを走らせることがあるので、打つ前に `.devcontainer/` の差分を読んでください。
+設定を変えてコンテナを作り直すときも同じコマンドです。
+作り直すと、動いている作業が止まり、volume とワークスペースのどちらにも置いていないファイルは消えます。
+詳細は [host-tools/README.md](./host-tools/README.md) の「dev container を作り直す」を参照してください。
+
 - Terminal で開発を行う場合: `dev-up <project>` でコンテナを立ち上げてから `dev-shell <project>` で入る
 - VSCode / Orca ADE で開発を行う場合: `dev-up <project>` でコンテナを立ち上げてから接続する
 
 いずれも bitwarden のパスワードを入力するとコンテナが立ち上がります。
+
+firewall は `devcontainer.json` の `postStartCommand` が適用するので、雛形の行を消さないでください。
+`postStartCommand` の書き方の注意は [host-tools/README.md](./host-tools/README.md) の「dev container に入る」を参照してください。
 
 ---
 

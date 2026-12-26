@@ -160,7 +160,7 @@ cids="$(docker ps -a -q \
 }
 
 if [[ -z "$cids" ]]; then
-    echo "dock: no container for service '${service}' in compose project '${project}'. Start it first (e.g. open the project in your devcontainer tool), then try again" >&2
+    echo "dock: no container for service '${service}' in compose project '${project}'. Create it first with 'kt-dev-rebuild <workspace>' on the host (or your devcontainer tool), then try again" >&2
     exit 1
 fi
 
@@ -234,6 +234,23 @@ case "$mode" in
             exit 0
         fi
 
+        if ! command -v devcontainer >/dev/null 2>&1; then
+            echo "dock: the devcontainer CLI is not on PATH; it is needed to run postStartCommand. Install it with 'npm install -g --ignore-scripts @devcontainers/cli@0.93.0' (needs Node 22.12 or later), then try again" >&2
+            exit 1
+        fi
+        local_folder="$(docker inspect -f '{{index .Config.Labels "devcontainer.local_folder"}}' "$container")" || {
+            echo "dock: 'docker inspect' failed for '${container}'" >&2
+            exit 1
+        }
+        config_file="$(docker inspect -f '{{index .Config.Labels "devcontainer.config_file"}}' "$container")" || {
+            echo "dock: 'docker inspect' failed for '${container}'" >&2
+            exit 1
+        }
+        if [[ -z "$local_folder" || -z "$config_file" || ! -d "$local_folder" || ! -f "$config_file" ]]; then
+            echo "dock: cannot find on this host the workspace that '${container}' was created from (devcontainer.local_folder='${local_folder}', devcontainer.config_file='${config_file}'). Recreate the dev container with 'kt-dev-rebuild <workspace>' (or your devcontainer tool), then try again" >&2
+            exit 1
+        fi
+
         # project 全体を止めてから作り直す。対象サービスを先に止めるのは、
         # sidecar 無しで対象サービスだけが動く時間を作らないため。
         docker stop "$container" >/dev/null || {
@@ -261,11 +278,24 @@ case "$mode" in
             exit 1
         }
 
-        # devcontainer.json の postStartCommand と同じスクリプトを同じ
-        # 条件（root・引数なし）で呼ぶ。再実行を想定した設計なので、CLI が
-        # 既に適用済みの上から重ねても害はない。
-        if ! docker exec -u root "$container" /usr/local/bin/init-project-firewall.sh >&2; then
-            echo "dock: applying the egress-guard firewall to '${container}' failed" >&2
+        # `devcontainer up` を使わないのは、既にあるコンテナに対しても
+        # initializeCommand をホストで実行するため（@devcontainers/cli
+        # 0.93.0）。workspace はコンテナ内のエージェントが書き換えられる。
+        # stderr へ回すのは、CLI が結果の JSON を stdout に出すため（同版）。
+        if ! devcontainer run-user-commands \
+            --container-id "$container" \
+            --workspace-folder "$local_folder" \
+            --config "$config_file" \
+            --skip-post-attach >&2; then
+            echo "dock: 'devcontainer run-user-commands' failed for '${container}'" >&2
+            exit 1
+        fi
+
+        # OUTPUT でなく INPUT の方針を見るのは、OUTPUT は layer が l3 で mode が
+        # audit のとき、適用後も ACCEPT になるため。
+        input_rules="$(docker exec -u root "$container" iptables -S INPUT)" || input_rules=""
+        if ! grep -qx -- '-P INPUT DROP' <<<"$input_rules"; then
+            echo "dock: the egress-guard firewall is not in place in '${container}'. Add \"postStartCommand\": \"sudo /usr/local/bin/init-project-firewall.sh\" to devcontainer.json and recreate the dev container with 'kt-dev-rebuild <workspace>'" >&2
             exit 1
         fi
 

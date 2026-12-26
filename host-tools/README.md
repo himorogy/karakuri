@@ -6,6 +6,10 @@ karakuri のうち、ホスト側で使用できる utility。
 担うのは、broker から鍵を取り出してコンテナの stdin へ流す搬送路、dev / prod のコンテナへ入る入口、そして egress-proxy のアクセスログをホストの保管庫へ保全する仕組みである。
 コンテナの中身（イメージ・entrypoint・コンテナ側の shim）は別の配布物が持ち、こちらはそれを起動する側だけを持つ。
 
+karakuri が負うのは、配布物（イメージと host-tools）の安全性と、外部ツールの呼び出し方である。
+docker・git・ssh・Node・bw・devcontainer CLI の導入・更新・監視は利用者が負う。
+karakuri は必要なツールと推奨の導入方法を文書に書き、無ければ案内を出して止まる。
+
 利用側へは `host-tools-v*` タグの clone として渡る。
 ファイルを個別にコピーせず clone で受け取るのは、コピーが増えるほど手元のものが正本と同じかを確かめる手段が無くなるからで、clone なら書き換えは `git status` に出る。
 
@@ -30,6 +34,10 @@ workspace の中に置くと、そこに常駐する LLM エージェントが�
 - `kt-prod-run` — 使い捨ての prod コンテナで、指定した commit sha へ復元したコードに対してタスクランナー経由でタスクを実行する（依存の install を挟む）
 - `kt-prod-up` / `kt-prod-shell` — 対話 prod 作業の土台を起動し、別の端末からそこへ入る（`kt-prod-up` は `kt-dev-up` と違い前面で動き続ける）
 
+**コンテナを作る**
+
+- `kt-dev-rebuild` — dev container を作り直す（無ければ作る。鍵は渡さない）
+
 **コンテナへ入る**
 
 - `kt-dev-shell` — 起動・注入済みの dev container へ入る（起動も注入もしない）
@@ -41,7 +49,7 @@ workspace の中に置くと、そこに常駐する LLM エージェントが�
 - `kt-loopback` — `/etc/hosts` と loopback 別名を設定する
 
 このほかに `shims/_dotenvx`（ホスト側の dotenvx shim）と `compose.prod.yaml`（prod コンテナの定義のひな形）が入っている。
-`dev-inject.sh` / `prod-run.sh` / `host-run.sh` / `loopback-setup.sh` は上の関数が呼ぶ下位スクリプトで、直接打つ必要はない。
+`dev-inject.sh` / `dev-rebuild.sh` / `prod-run.sh` / `host-run.sh` / `loopback-setup.sh` は上の関数が呼ぶ下位スクリプトで、直接打つ必要はない。
 
 `proxy-log-setup.sh` と `proxy-log/` は、`karakuri.sh` の関数からは呼ばれない独立したツールで、直接実行する（詳細は下の「egress-proxy のアクセスログを保管庫へ書き出す」）。
 
@@ -149,6 +157,19 @@ broker が呼ぶ実体は `KARAKURI_BW_BIN` で絶対パスを名指しする（
 **`BW_SESSION` をシェルへ export して常駐させない**
 常駐している間は、同一ユーザーで走る任意のプロセスが無認可で vault を読める。
 
+### devcontainer CLI を用意する
+
+**何のために**
+`kt-dev-up` は、コンテナを起動し直したときに `postStartCommand` を devcontainer CLI で走らせる。
+`kt-dev-rebuild` は、コンテナの作成そのものを devcontainer CLI で行う。
+VS Code の拡張だけで開発する場合も、`kt-dev-up` か `kt-dev-rebuild` を使うなら要る。
+
+推奨の導入コマンドは次のとおりで、Node 22.12 以上が要る（同版の `package.json` の `engines`）。
+
+```sh
+npm install -g --ignore-scripts @devcontainers/cli@0.93.0
+```
+
 ### dev container に入る
 
 **何のために**
@@ -162,11 +183,50 @@ SSH port forwarding（`kt-port-forward`）を使う場合は、`~/.ssh/config` �
 停止は自由だが、起動は `kt-dev-up`（または devcontainer CLI）で行う。
 それ以外で起動した dev は、次の `kt-dev-up` で再起動される。
 
+`kt-dev-up` は、project が使える状態（全コンテナが起動中で secret が注入済み）でなければ project を再起動し、devcontainer CLI で `postStartCommand` を走らせて、firewall が適用されていることを確かめる。
+`devcontainer.json` を書くときは次に注意する。
+
+- `postStartCommand` は secret の注入より前に走る。secret が要る項目を置くと、そこで失敗して注入へ進めない
+- firewall を適用するのはプロジェクトの `postStartCommand` なので、雛形の `sudo /usr/local/bin/init-project-firewall.sh` の行を消さない
+- オブジェクト形式の項目は並行に走る。firewall より後に走らせたいものは、同じ項目の中で `&&` でつなぐ
+- `postStartCommand` の変更は、コンテナを作り直すまで反映されない（`@devcontainers/cli` 0.93.0）
+
+`kt-dev-up` を打つシェルに secret を export しておかない。
+`devcontainer.json` の `remoteEnv` に `${localEnv:...}` があると、ホストの環境変数がコンテナへ渡りうる（`@devcontainers/cli` 0.93.0）。
+
 devcontainer CLI がコンテナを作成している最中（`postCreateCommand` の実行中）に `kt-dev-up` を打たない。
-secret 未注入なので再起動になり、`postCreateCommand` が途中で止まる（firewall は `kt-dev-up` が適用するので健全性には影響しない。止まった `postCreateCommand` は再作成でやり直す）。
+secret 未注入なので再起動になり、`postCreateCommand` が途中で止まる（止まった `postCreateCommand` は再作成でやり直す）。
+さらに、`kt-dev-up` が呼ぶ CLI が、残りの作成時のコマンドを走らせうる。
 
 **保証**
 [`tests/dev-inject.test.sh`](./tests/dev-inject.test.sh)、[`tests/dock.test.sh`](./tests/dock.test.sh)、[`tests/loopback-setup.test.sh`](./tests/loopback-setup.test.sh)、[`tests/karakuri.test.sh`](./tests/karakuri.test.sh)。
+`postStartCommand` の全項目が走ることと、`kt-dev-up` がワークスペースに書かれたコマンドをホストで実行しないことは未検証の約束である（起源 `0094-dev-up-devcontainer-cli`）。
+この「ホストで実行しない」は `kt-dev-up` だけの約束で、`kt-dev-rebuild` には当てはまらない。
+
+### dev container を作り直す
+
+**何のために**
+`devcontainer.json`・Compose ファイル・Dockerfile の変更は、コンテナを作り直すまで反映されない。
+`kt-dev-rebuild` は作り直しを 1 コマンドで行う。コンテナがまだ無いときの最初の作成にも使う。
+
+```sh
+kt-dev-rebuild [--no-cache] [<workspace>]   # 省略時はカレント
+kt-dev-up -p <compose-project>              # 続けて鍵を注入する（普段の -b などを付ける）
+```
+
+**どう動くか**
+**打つ前に `.devcontainer/` の差分を読む。**
+`devcontainer up` は `devcontainer.json` の `initializeCommand` をホストで実行し、ホストのどこを mount するかも Compose ファイルの内容で決まる。
+ワークスペースはコンテナの中の LLM エージェントが書き換えられるので、作り直しは `.devcontainer/` の今の内容を信頼する操作になる。
+コマンドは内容を検査せず、実行前の確認も求めない。
+
+作り直すと、コンテナの中で動いている作業は止まり、volume とワークスペースのどちらにも置いていないファイルは消える。
+
+Compose ファイルに `name:` が無いと project 名はディレクトリ名から決まるので、ワークスペースのディレクトリ名を変えると、旧コンテナが残り、`-p` に渡す値も変わりうる（`@devcontainers/cli` 0.93.0）。
+
+**保証**
+[`tests/dev-rebuild.test.sh`](./tests/dev-rebuild.test.sh)。
+named volume を消さないことは未検証の約束である（起源 `0095-dev-rebuild`）。
 
 ### prod でコマンドを実行する
 
@@ -254,7 +314,7 @@ Windows 用の `_dotenvx.cmd` も同梱する。
 `_dotenvx` へ揃えた `package.json` のスクリプトは CI からも呼ばれるが、runner には shim が無い。
 
 ```sh
-git clone --depth 1 --branch host-tools-v1.0.0 https://github.com/himorogy/karakuri.git "$RUNNER_TEMP/karakuri"
+git clone --depth 1 --branch host-tools-v3.0.0 https://github.com/himorogy/karakuri.git "$RUNNER_TEMP/karakuri"
 export PATH="$RUNNER_TEMP/karakuri/host-tools/shims:$PATH"
 ```
 
@@ -342,7 +402,7 @@ macOS 以外ではどのサブコマンドも何もせず 0 で終わる。
 `host-tools-v*` のタグを打つ。
 
 ```sh
-git tag host-tools-v1.0.0 && git push origin host-tools-v1.0.0
+git tag host-tools-v<new> && git push origin host-tools-v<new>
 ```
 
 このタグはどのワークフローのトリガにも一致しないので CI は動かず、リポジトリのある時点に名前が付くだけである。

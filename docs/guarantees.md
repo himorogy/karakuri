@@ -277,7 +277,8 @@
 - 標準入出力モードは secret 未注入のとき 1 で止まり、stdout に1バイトも出さず、sshd を起動しない。stderr の案内にはホスト側で打つ起動コマンドを示す（テスト: "--stdio does not exec sshd-inetd when secrets are missing"）
 - 標準入出力モードは secret 注入済みのとき、絶対パスで sshd を起動する。フォールバック先の候補は持たない。見つからなければ明示的に失敗する方が、別の sshd が起動して原因の遠いエラーになるより良いという判断である
 - 起動確認モードは、対象サービスと同じ project の全コンテナが起動中で secret が注入済みなら、どのコンテナも停止・起動せずに 0 を返す（テスト: "--ensure-running leaves a ready project untouched"）
-- 起動確認モードは、上の条件が揃わなければ project の全コンテナを停止し、対象サービス以外を先に、対象サービスを最後に起動し、対象サービスに egress-guard の firewall を適用してから 0 を返す。適用に失敗すれば非ゼロで終わる。いずれも stdout は空である（テスト: "--ensure-running restarts the whole project and applies the firewall"、"--ensure-running fails when the firewall cannot be applied"）
+- 起動確認モードは、対象サービスと同じ project の全コンテナが起動中で secret が注入済み、という条件が揃わなければ、project の全コンテナを停止し、対象サービス以外を先に、対象サービスを最後に起動し、`devcontainer.json` の起動時のコマンドを走らせ、対象サービスに egress-guard の firewall が適用されていることを確かめてから 0 を返す。起動時のコマンドに失敗したとき、または firewall が適用されていないときは非ゼロで終わる。固定しているのは適用の有無までで、firewall の中身は見ない。いずれも stdout は空である（テスト: "--ensure-running restarts the project, then runs the start commands"、"--ensure-running fails when the start commands fail"、"--ensure-running fails when the firewall is not in place"）（起源: `0094-dev-up-devcontainer-cli`）
+- devcontainer CLI が無いとき、または作成元のワークスペースがホストに見つからないとき、起動確認モードはどのコンテナも止めずに非ゼロで終わり、対処を stderr に示す（テスト: "--ensure-running stops nothing when it cannot run the start commands"）（起源: `0094-dev-up-devcontainer-cli`）
 - secret 判定を行う下位コマンドは、Windows 経路のための環境変数を受け取る
 - 引数なし・未知のオプションは非ゼロ終了し、stdout は空で、使い方を stderr に出す
 - 素の位置引数は、未知のオプションとは区別した文言で、コンテナ探索の前に非ゼロ終了する
@@ -490,6 +491,13 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 - 前のリリースが無いとき、判定は止めない（テスト: "前のリリースが無いとき通す"）
 - **否定対照:** 今回・前のリリースのどちらかで土台を読み出せないとき、判定は通過を返さず止める（テスト: "否定対照: 土台を読み出せないとき通さない (今回)" / "否定対照: 土台を読み出せないとき通さない (前のリリース)" / "否定対照: 土台を読み出せないとき通さない (base が非ゼロで空を返す)"）
 
+### 28. `host-tools/tests/dev-rebuild.test.sh` — `host-tools/dev-rebuild.sh`
+
+起源: `0095-dev-rebuild`
+
+- `kt-dev-rebuild` は、指定したワークスペース（省略時はカレント）の dev container を、既存のものがあれば消してから作る。`--no-cache` を付けるとイメージのキャッシュを使わない。固定しているのは CLI へ渡す指定までである（テスト: "dev-rebuild asks the devcontainer CLI to replace the container"）
+- devcontainer CLI が無いとき、ワークスペースのディレクトリが無いとき、未知のオプションや余分な引数を渡したときは、コンテナに触れずに非ゼロで終わる（テスト: "dev-rebuild rejects bad input before touching docker"）
+
 ## Unverified Promises
 
 ### C-2a — `未検証の約束 (テスト困難: CI の runtime-base ワークフローが、push 済みイメージを両アーキで smoke test する)`
@@ -616,6 +624,24 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 
 - runtime-base イメージは `/usr/share/doc/egress-guard/agent-brief.md` に、ビルド元コミットの `images/shared/egress-guard/docs/agent-brief.md` と同一の内容を、実行可能でない形で置く
 
+### N-a — `未検証の約束 (テスト困難: Docker と devcontainer CLI の実物が要る。検収で確認する)`
+
+起源: `0094-dev-up-devcontainer-cli`
+
+- `kt-dev-up` でコンテナを起動すると、コンテナの作成時に `devcontainer.json` にあった `postStartCommand` の全項目が走る
+
+### N-b — `未検証の約束 (テスト困難: devcontainer CLI の実物が要る。検収で確認する)`
+
+起源: `0094-dev-up-devcontainer-cli`
+
+- `kt-dev-up` は、ワークスペースの `devcontainer.json` に書かれたコマンドをホストで実行しない
+
+### O-a — `未検証の約束 (テスト困難: Docker と devcontainer CLI の実物が要る。検収で確認する)`
+
+起源: `0095-dev-rebuild`
+
+- `kt-dev-rebuild` は named volume を消さない
+
 ## 境界宣言
 
 ### 免責
@@ -649,7 +675,7 @@ Windows 用のラッパーの検査だけは cmd.exe を要するため、この
 
 **D. ホストと利用側リポジトリへ配布されるテンプレート**
 - `host-tools/karakuri.sh` — シェルへ source する関数集
-- `host-tools/dock.sh`、`host-tools/prod-run.sh`、`host-tools/dev-inject.sh`、`host-tools/host-run.sh`
+- `host-tools/dock.sh`、`host-tools/prod-run.sh`、`host-tools/dev-inject.sh`、`host-tools/dev-rebuild.sh`、`host-tools/host-run.sh`
 - `host-tools/broker-bitwarden.sh`、`host-tools/broker-macos-keychain.sh`、`host-tools/broker-macos-keychain-set.sh`
 - `host-tools/loopback-setup.sh` と `host-tools/loopback/` の daemon・plist
 - `host-tools/proxy-log-setup.sh` と `host-tools/proxy-log/` の export job・plist

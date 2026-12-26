@@ -506,7 +506,7 @@ _karakuri_dev_inject() {
 # 「1. `~/.ssh/config`」）。
 #
 # `dock.sh` を 2 回呼ぶのは、コンテナの起動状態を変えずに secret の有無だけを見る
-# `--secrets-ok` と、project 全体の起動・firewall 適用までを担う
+# `--secrets-ok` と、project 全体の起動と起動時のコマンドの実行までを担う
 # `--ensure-running` の役目が分かれているため。
 #
 # port forwarding を張るかどうかは `ssh -G <host>` の実効設定に `localforward` が
@@ -665,6 +665,13 @@ kt-dev-shell() {
 	fi
 
 	"$dock" "${dock_argv[@]}"
+}
+
+kt-dev-rebuild() {
+	local rebuild
+	rebuild="$(_karakuri_tool dev-rebuild.sh)" || return 1
+
+	"$rebuild" "$@"
 }
 
 # --- host ------------------------------------------------------------------------
@@ -980,6 +987,9 @@ karakuri.sh が提供する関数:
   kt-dev-shell -p <compose-project> [-s <service>] [-w <workspace>]
       起動・注入済みの dev container へ入る（起動も注入もしない）
       ssh の ProxyCommand には dock.sh の絶対パスが要る（同じファイルの --stdio モード）
+  kt-dev-rebuild [--no-cache] [<workspace>]
+      dev container を作り直す（無ければ作る。省略時はカレント。secret は注入しない）
+      ホストでコマンドが走りうるので、打つ前に .devcontainer/ の差分を読む
   kt-run -b <broker-key> [-e dev|prod] -- <cmd> [args...]
       ホストで実行するコマンドへ broker の鍵を渡す（既定は dev。項目の並びは既存の dev 注入・prod 起動と同一）
   kt-prod-run <org/repo> <sha> <task> [task-args...]
