@@ -157,6 +157,7 @@ broker が呼ぶ実体は `KARAKURI_BW_BIN` で絶対パスを名指しする（
 
 鍵束は Secure Note に dotenv 形式の全文で置き、チーム共有分と個人分を別の項目に分ける。
 項目名は `kt-broker-env <dev|prod> <project>` が出す。
+`shared` の項目は Bitwarden に無ければ飛ばされるので、共有する鍵が無いプロジェクトでは作らなくてよい。ほかの項目は必須である。
 
 **`BW_SESSION` をシェルへ export して常駐させない**
 常駐している間は、同一ユーザーで走る任意のプロセスが無認可で vault を読める。

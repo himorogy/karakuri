@@ -598,7 +598,7 @@ kt-broker-command() { printf "/opt/other-broker\n"; }' \
 
 	assert_env_has "OTHER_BROKER_REF=prod/app" "[$s] the replaced kt-broker-env decides the broker environment"
 	assert_env_has "PROD_BROKER=/opt/other-broker" "[$s] the replaced kt-broker-command decides the broker path"
-	if grep -q '^BROKER_BW_ITEM=' "$FAKE_ENV_FILE" 2>/dev/null; then
+	if grep -qE '^BROKER_BW_(OPTIONAL_)?ITEM=' "$FAKE_ENV_FILE" 2>/dev/null; then
 		ng "[$s] the Bitwarden-specific variables are gone once the broker is replaced"
 	else
 		ok "[$s] the Bitwarden-specific variables are gone once the broker is replaced"
@@ -767,6 +767,17 @@ kt-broker-command() { printf "/opt/other-broker\n"; }' \
 	run_case kt-run -e prod -b acme -- echo hi
 	assert_env_has "BROKER_BW_ITEM=env/acme/shared/prod,env/acme/prod" \
 		"[$s] the -e prod item order matches the existing prod-launch convention"
+
+	echo "[$s] only the shared item is optional"
+	reset_env
+	run_case kt-run -b acme -- echo hi
+	assert_env_has "BROKER_BW_OPTIONAL_ITEM=env/acme/shared/dev" \
+		"[$s] only the dev shared item is optional"
+
+	reset_env
+	run_case kt-run -e prod -b acme -- echo hi
+	assert_env_has "BROKER_BW_OPTIONAL_ITEM=env/acme/shared/prod" \
+		"[$s] only the prod shared item is optional"
 
 	echo "[$s] kt-run's broker resolution is replaceable, same as the other functions"
 	reset_env
