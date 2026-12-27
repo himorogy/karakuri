@@ -154,12 +154,12 @@ dev 鍵（`DOTENV_PRIVATE_KEY_LOCAL` / `_DEVELOPMENT`、dev 用の fine-scoped G
 
    `-p` は compose project 名で、`.devcontainer/docker-compose.yaml` の `name:` の値そのもの（雛形どおりなら `<project>-dev`）を渡す。`-b` は broker アイテムキーで、省略時は `-p` の値を使う。上の Bitwarden 側の項目名（`env/<project>/dev` 等）は素のプロジェクト名で付けるため、`-b` に明示的に渡す。サービス名が `dev` 以外なら `-s` で指定する
 
-   コンテナ内のサービスへホストのブラウザから到達するには、続けて `kt-port-forward devc-app-dev` で port forwarding を張る（VS Code の自動転送を使う場合は不要）。引数は `~/.ssh/config` の `Host devc-app-dev` と同じ、完全な ssh Host 名を渡す（`kt-port-forward` は受け取った名前をそのまま ssh host として使うだけで、compose project 名からの組み立てはしない）。初回だけ `~/.ssh/config` の設定が要り、macOS では loopback エイリアスの用意（`kt-loopback install` を 1 回、プロジェクトごとに `kt-loopback add <addr> <hostname>`）も要る。
+   コンテナ内のサービスへホストのブラウザから到達するには、続けて `kt-port-forward devc-app` で port forwarding を張る（VS Code の自動転送を使う場合は不要）。引数は `~/.ssh/config` の `Host devc-app` と同じ、完全な ssh Host 名を渡す（`kt-port-forward` は受け取った名前をそのまま ssh host として使うだけで、compose project 名からの組み立てはしない）。初回だけ `~/.ssh/config` の設定が要り、macOS では loopback エイリアスの用意（`kt-loopback install` を 1 回、プロジェクトごとに `kt-loopback add <addr> <hostname>`）も要る。
 
    ターミナルからコンテナへ入るのは `kt-dev-shell`。`kt-dev-up` も `kt-dev-shell` も、compose project 名などの値を引数で受け取るだけで `<project>-dev` のような規約は組み立てないため、その組み立ては利用者側の起動と入室の 2 つの短い関数に任せる（karakuri の配布物には `dev-up` / `dev-shell` のような名前の関数は含めない）。`~/.zshrc` あるいは `~/.bash_profile` に置く:
 
    ```sh
-   dev-up() { kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1-dev" "${@:2}"; }
+   dev-up() { kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1" "${@:2}"; }
    dev-shell() { kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"; }
    ```
 

@@ -103,10 +103,16 @@ Git Bash は login shell として起動し、`ssh <host> bash -lc` の経路も
 `git pull` で追随させない——未リリースの状態が prod の経路に入りうる。
 
 ```sh
-git -C ~/.config/karakuri fetch --tags
-git -C ~/.config/karakuri log --oneline HEAD..origin/main -- host-tools/
+git -C ~/.config/karakuri fetch --depth 1 origin tag host-tools-v<new>
+git -C ~/.config/karakuri diff HEAD host-tools-v<new> -- host-tools/
 git -C ~/.config/karakuri checkout host-tools-v<new>
 ```
+
+`DEVCONTAINER.md` の手順で作った `--depth 1` の clone は履歴を持たず、`git log` では変更を読めないので、切り替える前の確認は `git diff` で行う。
+履歴ごと clone している場合は、`fetch` から `--depth 1` を外す。付けたまま打つと、その clone が shallow になる（git 2.47.3 で実測）。
+
+更新した後は新しいターミナルを開く。
+`source` し直すだけでは前の版の関数が残る。v2 から v3 への更新では、残った `karakuri-broker-command` / `karakuri-broker-env` が原因で `kt-dev-up` が止まる。
 
 ### alias と設定の例
 
@@ -124,7 +130,7 @@ alias prod-shell='kt-prod-shell'
 compose project 名・broker アイテムキー・ssh Host 別名・workspace を引数で受け取るだけで `<project>-dev` のような規約を組み立てないので、引数をそのまま渡す口しか持たない alias では足りない。
 
 ```sh
-dev-up() { kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1-dev" "${@:2}"; }
+dev-up() { kt-dev-up -p "$1-dev" -b "$1" -H "devc-$1" "${@:2}"; }
 dev-shell() { kt-dev-shell -p "$1-dev" -w "/workspaces/$1" "${@:2}"; }
 ```
 
