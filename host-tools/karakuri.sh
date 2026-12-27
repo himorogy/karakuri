@@ -225,13 +225,17 @@ kt-broker-env() {
 		printf 'BROKER_BW_BIN=%s\n' "$KARAKURI_BW_BIN"
 	fi
 
+	# 任意にするのは共有の項目だけ。固有の項目まで任意にすると、作り忘れや -b の
+	# 打ち間違いが、鍵の欠けた起動として通る。
 	case "$1" in
 	dev)
 		# 全プロジェクト共通の個人項目（SSH 公開鍵など）を挟むのは dev だけ。
 		printf 'BROKER_BW_ITEM=env/%s/shared/dev,env/_common/dev,env/%s/dev\n' "$2" "$2"
+		printf 'BROKER_BW_OPTIONAL_ITEM=env/%s/shared/dev\n' "$2"
 		;;
 	prod)
 		printf 'BROKER_BW_ITEM=env/%s/shared/prod,env/%s/prod\n' "$2" "$2"
+		printf 'BROKER_BW_OPTIONAL_ITEM=env/%s/shared/prod\n' "$2"
 		;;
 	*)
 		echo "kt-broker-env: unknown kind '$1' (expected 'dev' or 'prod')" >&2

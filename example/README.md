@@ -102,7 +102,7 @@ PATH の先頭に積むため、素の `dotenvx` はプロジェクトのロー�
 
 broker の標準は Bitwarden CLI（`host-tools/broker-bitwarden.sh`）。bw 本体は native ビルドを GitHub Releases から取得し、SHA-256 照合の上 `~/.dev-broker/bw` のような PATH の外の固定パスに配置する（手順は [`host-tools/README.md`](../host-tools/README.md) の「bw 本体を用意する」。これは karakuri の配布物ではないので clone には含まれない）。鍵束は Secure Note に dotenv 全文で格納し、チーム共有分（DOTENV_PRIVATE_KEY_PROD 等）は共有コレクションの項目、個人分（fine-scoped GH_TOKEN 等）は個人の項目に分ける。
 
-項目名は `env/<project>/shared/prod,env/<project>/prod`（共有 → 個人の順、カンマ区切りで複数項目をマージでき、同名キーは後勝ち）という規約で、以前はこれをプロジェクトごとのラッパースクリプトへ手で書いていたが、いまは `karakuri.sh` 内の `kt-broker-env` 関数がこの項目名を組み立てる。プロジェクトごとのラッパーはもう要らない。
+項目名は `env/<project>/shared/prod,env/<project>/prod`（共有 → 個人の順、カンマ区切りで複数項目をマージでき、同名キーは後勝ち）という規約で、以前はこれをプロジェクトごとのラッパースクリプトへ手で書いていたが、いまは `karakuri.sh` 内の `kt-broker-env` 関数がこの項目名を組み立てる。プロジェクトごとのラッパーはもう要らない。共有する鍵が無ければ `env/<project>/shared/prod` は作らなくてよい（無ければ飛ばされる。`env/<project>/prod` は必須）。
 
 broker は差し替え可能というのが契約（各テンプレート冒頭に記載）で、`karakuri.sh` もこれを引き継いでいる。標準の Bitwarden 実装から差し替えるには `kt-broker-command` / `kt-broker-env` の 2 関数を（`source` した後で）再定義すればよい — broker 固有の知識はこの 2 関数だけに閉じ込められているので、他の関数はここが返すものしか見ない。macOS Keychain を使う代替もある（`broker-macos-keychain.sh`。登録・更新は対になる `broker-macos-keychain-set.sh` で行う — Keychain のプロンプトが 1 行しか受けないため base64 で畳む等の面倒をツールが見る）。1Password 等も、dotenv 全文を stdout に出すラッパーを書けば同じ契約を満たす。
 
@@ -141,7 +141,7 @@ VSCode 等の devcontainer 拡張でそのまま起動してよい（secret の�
 
 dev 鍵（`DOTENV_PRIVATE_KEY_LOCAL` / `_DEVELOPMENT`、dev 用の fine-scoped GH_TOKEN 等）も prod と同じ broker 方式で注入する。従来の `env_file`（`dev/.env.container`）はホスト不揮発ディスク上の恒久平文となるため廃止する。
 
-1. dev 鍵束を Bitwarden に用意する。個人分は `env/<project>/dev`、チーム共有分は共有コレクションの `env/<project>/shared/dev`、**全プロジェクト共通の個人分は `env/_common/dev`**（`_` 接頭辞はプロジェクト名との衝突回避。プロジェクト slug は kebab-case とし、`_` 始まりのプロジェクトを作らない）
+1. dev 鍵束を Bitwarden に用意する。個人分は `env/<project>/dev`、チーム共有分は共有コレクションの `env/<project>/shared/dev`（共有する鍵が無ければ作らなくてよい）、**全プロジェクト共通の個人分は `env/_common/dev`**（`_` 接頭辞はプロジェクト名との衝突回避。プロジェクト slug は kebab-case とし、`_` 始まりのプロジェクトを作らない）
 
    `env/_common/dev` に置くものの代表が **`SSH_AUTHORIZED_KEYS`**（値 = 自分の SSH 公開鍵 1 行、`ssh-ed25519 AAAA... user@host` の形そのまま）。devcontainer-base v2 の sshd が `/run/secrets/SSH_AUTHORIZED_KEYS` を認可鍵として直接読むため、これだけで SSH port forwarding のログインが有効になる（[PORT-FORWARDING.md](../images/devcontainer-base/PORT-FORWARDING.md)）。受託案件などプロジェクト単位で別の鍵を使う場合は `env/<project>/dev` に同名キーを置けば後勝ちで上書きされる
 2. ホストで `kt-dev-up -p app-dev -b app` を実行し、起動と注入を済ませる。コンテナが止まっているか secret が未注入なら project を再起動して `postStartCommand` を走らせ（注意点は [`host-tools/README.md`](../host-tools/README.md) の「dev container に入る」）、secret が未注入なら broker の出力を `docker exec -i` 経由でコンテナ内の取込スクリプトへパイプして、鍵を `/run/secrets/<VAR 名>`（tmpfs、umask 077）へ書く。port forwarding まで済ませたところで終わり、対話シェルは開かない。

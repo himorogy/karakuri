@@ -19,6 +19,10 @@
 # 共有の鍵束を先に・個人の鍵束を後に並べると個人側が勝つ。この規約上、項目名に
 # カンマは使えない。
 #
+# BROKER_BW_OPTIONAL_ITEM は、BROKER_BW_ITEM に並べた名前のうち Bitwarden に
+# 無くてもよいもの（カンマ区切り）。取得する項目と順序を決めるのは
+# BROKER_BW_ITEM だけである。
+#
 # プロジェクト別に 1 行のラッパーを置いて固定してもよい:
 #   ~/.local/bin/acme-dev-broker:
 #     #!/usr/bin/env bash
@@ -50,8 +54,10 @@ trap 'BW_SESSION="$session" "$bw_bin" lock >/dev/null 2>&1 || true' EXIT
 
 # 取得の直前に vault キャッシュを更新する。BROKER_BW_SYNC=0 で無効化できるのは、
 # オフライン環境で毎回 sync を試みてタイムアウト待ちになるのを避けたい場合のため。
+sync_failed=0
 if [ "${BROKER_BW_SYNC:-1}" != "0" ]; then
 	if ! BW_SESSION="$session" "$bw_bin" sync >/dev/null; then
+		sync_failed=1
 		echo "broker-bitwarden: bw sync failed; continuing with the local vault cache, which may return stale values until the next successful sync (set BROKER_BW_SYNC=0 to skip this step)" >&2
 	fi
 fi
@@ -69,6 +75,34 @@ esac
 dotenv=""
 IFS=',' read -r -a items <<<"$BROKER_BW_ITEM"
 for item in "${items[@]}"; do
+	# `bw get notes` は項目が無いときも複数該当したときも exit 1 で、違いは
+	# stderr の文言にしか出ない（bw 2026.7.0）。文言に依存せず不在を見分ける
+	# ために list を使う。list の stdout は該当項目の中身を含むので出力しない。
+	case ",${BROKER_BW_OPTIONAL_ITEM:-}," in
+	*",${item},"*)
+		if found="$(BW_SESSION="$session" "$bw_bin" list items --search "$item")"; then
+			rc=0
+		else
+			rc=$?
+		fi
+
+		if [ "$rc" -ne 0 ]; then
+			echo "broker-bitwarden: bw list items failed (exit ${rc}) for item '${item}'; see the 'bw' diagnostic above, if any" >&2
+			exit "$rc"
+		fi
+
+		if [ "$found" = "[]" ]; then
+			# 古いキャッシュでは、最近作られた項目が無いように見える。
+			if [ "$sync_failed" -eq 1 ]; then
+				echo "broker-bitwarden: optional item '${item}' is not in the local vault cache and bw sync failed, so it may exist on the server; set BROKER_BW_SYNC=0 to proceed with the cache" >&2
+				exit 1
+			fi
+			echo "broker-bitwarden: optional item '${item}' does not exist; skipping" >&2
+			continue
+		fi
+		;;
+	esac
+
 	if chunk="$(BW_SESSION="$session" "$bw_bin" get notes "$item")"; then
 		rc=0
 	else
@@ -90,5 +124,10 @@ for item in "${items[@]}"; do
 	dotenv="${dotenv}${chunk}
 "
 done
+
+if [ -z "$dotenv" ]; then
+	echo "broker-bitwarden: nothing to output: none of the items in BROKER_BW_ITEM exists ('${BROKER_BW_ITEM}')" >&2
+	exit 1
+fi
 
 printf '%s' "$dotenv"
