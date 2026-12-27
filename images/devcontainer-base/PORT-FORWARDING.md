@@ -43,7 +43,7 @@ publish してもパケットはコンテナに届いた時点で落ちます。
 ### 1. `~/.ssh/config`
 
 ```
-Host devc-<your-project>-dev
+Host devc-<your-project>
   HostName <your-project>-dev
   # プロジェクトのポート一覧に合わせて列挙する
   LocalForward 127.0.1.1:4588 localhost:4588
@@ -64,15 +64,15 @@ Host devc-*
   UserKnownHostsFile /dev/null
 ```
 
-上の雛形では、`Host` の別名（`devc-<your-project>-dev`）と `HostName`（= dev-container.sh へ渡る compose project 名そのもの、`<your-project>-dev`）は `devc-` の分だけ異なります。`kt-dev-up` は `-H` を省略すると `-p` に渡した値をそのまま ssh Host として使うため、この雛形のままでは `-H` を省略できません。省略すると `ssh -G <your-project>-dev` を引いてしまい、`Host devc-<your-project>-dev` のブロックに当たらず、「転送を持たないホスト」として port forwarding が飛ばされます。
+上の雛形では、`Host` の別名（`devc-<your-project>`）と `HostName`（= dev-container.sh へ渡る compose project 名そのもの、`<your-project>-dev`）は異なります。`kt-dev-up` は `-H` を省略すると `-p` に渡した値をそのまま ssh Host として使うため、この雛形のままでは `-H` を省略できません。省略すると `ssh -G <your-project>-dev` を引いてしまい、`Host devc-<your-project>` のブロックに当たらず、「転送を持たないホスト」として port forwarding が飛ばされます。
 
-雛形どおりに使うときは、`kt-dev-up -p <compose-project> -H devc-<compose-project>` のように `-H` へ別名をそのまま渡してください（[example/README.md](../../example/README.md) の `dev-up` 関数はこの形です）。`-H` は `-p` から独立に指定でき、`ssh -G` の検査・`kt-port-forward` の呼び出し先の両方に使われます。渡す値は完全な ssh Host 名です（`kt-dev-up` / `kt-port-forward` は `devc-` のような接頭辞を補いません）。
+雛形どおりに使うときは、`kt-dev-up -p <compose-project> -H devc-<your-project>` のように `-H` へ別名をそのまま渡してください（[example/README.md](../../example/README.md) の `dev-up` 関数はこの形です）。`-H` は `-p` から独立に指定でき、`ssh -G` の検査・`kt-port-forward` の呼び出し先の両方に使われます。渡す値は完全な ssh Host 名です（`kt-dev-up` / `kt-port-forward` は `devc-` のような接頭辞を補いません）。
 
 `-H` を省略できるのは、別名を `-p` の値と完全に一致させた場合だけです。その場合、別名は `devc-` で始まらなくなるため上の `Host devc-*` のワイルドカードには当たらず、その Host 専用の `ProxyCommand` ブロックを別に書く必要があります（下の `Host devc-<your-alias>` の例を参照）。
 
-接続は `ssh devc-<your-project>-dev` です。転送を張り直すときは `kt-port-forward devc-<your-project>-dev` を使います（古い master を落としてから繋ぎ直します）。
+接続は `ssh devc-<your-project>` です。転送を張り直すときは `kt-port-forward devc-<your-project>` を使います（古い master を落としてから繋ぎ直します）。
 
-上の `Host devc-*` とワイルドカード `%h` の組み合わせは、別名を `HostName`（compose project 名）と揃える運用が前提です。別名を自由にしつつ `HostName` を compose project 名から切り離したい場合、`ProxyCommand` の `-p` へ compose project 名をリテラルで書けば `%h` の結合が外れます。このブロックは既存の `Host devc-*`（上の設定例）より前に置いてください。ssh は各キーで最初に見つかった指定が勝つため、後ろに置くと `devc-*` の `ProxyCommand ... -p %h` が勝ち、`dev-container.sh` が `devc-<your-alias>` という誤った project 名で呼ばれます。
+上の `Host devc-*` とワイルドカード `%h` の組み合わせは、`HostName` に compose project 名を書くことが前提です。`HostName` を compose project 名から切り離したい場合、`ProxyCommand` の `-p` へ compose project 名をリテラルで書けば `%h` の結合が外れます。このブロックは既存の `Host devc-*`（上の設定例）より前に置いてください。ssh は各キーで最初に見つかった指定が勝つため、後ろに置くと `devc-*` の `ProxyCommand ... -p %h` が勝ち、`dev-container.sh` が `devc-<your-alias>` という誤った project 名で呼ばれます。
 
 ```
 Host devc-<your-alias>
@@ -161,6 +161,8 @@ listen ソケットを持たない経路なので、egress-guard の `firewall.j
 
 上の設定例に `StrictHostKeyChecking no` を入れているのはこのためです。通常は勧められない設定ですが、ここではトランスポートが `docker exec` のローカルパイプで、そもそもネットワーク経路が存在しません。接続先のすり替えには Docker へのアクセス権が必要で、それを持たれた時点でホスト鍵検証の有無は結果を変えません。
 
+`devc-*` は `UserKnownHostsFile /dev/null` でホスト鍵を記録しないため、`StrictHostKeyChecking=yes` を付けて繋ぐツール（例: herdr）は、新しい接続を張ると必ずホスト鍵の検証で失敗します。同じ別名の master が既にあれば、接続が相乗りになって検証が走らないので通ります。先に `kt-dev-up -p <compose-project> -H <別名>`（その別名に `LocalForward` がある場合）か `kt-port-forward <別名>` で master を張ってください。`ControlPath` が `%n`（打った別名）を含むので、別の別名で張った master には相乗りできません。
+
 ### 公開鍵は kt-dev-up で注入する
 
 公開鍵はイメージに焼けません（個人の鍵であり、全利用者共通の base に置くものではありません）。sshd は認可鍵を次の 2 か所から読みます（イメージの sshd_config で設定済み）。
@@ -220,31 +222,52 @@ kt-dev-up -p <your-project>-dev -b <your-project>
 
 `ProxyCommand` の中で注入は代行できません。`ssh <windows-host> 'kt-dev-up -p <your-project>-dev -b <your-project> && dev-container.sh stdio ...'` の形は、`kt-dev-up` の出力が `ProxyCommand` の stdout に混ざって SSH トランスポートを壊すことと、注入が求める認可（パスワード / 生体認証）に非対話の `ProxyCommand` が応答できないことの 2 つで成立しません。
 
-2 段を 1 コマンドにまとめたい場合は、mac 側に注入 → 転送 → 接続を並べる薄い関数を置いてください。
+2 段の操作を関数にまとめる場合は、mac 側に、起動（注入と転送）の `win-dev-up` と入室の `win-dev-shell` を置いてください。分け方は mac 上のコンテナで使う `dev-up` / `dev-shell` と同じです。`always` は zsh の構文なので、この例は zsh 用です。
 
 ```sh
-win-dock() {
-  ssh <windows-host> "bash -lc 'kt-dev-up -p $1-dev -b $1'" || return 1
-  if kt-port-forward "devc-win-$1"; then
-    ssh "devc-win-$1"
-  else
-    echo "win-dock: port forwarding failed — entering without it" >&2
-    ssh -o ClearAllForwardings=yes "devc-win-$1"
+function win-dev-up() {
+  if (( $# != 1 )) || [[ -z "$1" ]]; then
+    print -u2 "usage: win-dev-up <project>"
+    return 2
   fi
+  # コマンド付きの ssh には端末が割り当たらず、向こうの bw は入力を隠せない。
+  # マスターパスワードが画面に出ないよう、手元の端末の側で表示を止める。
+  # ssh -t は使わない。Windows の OpenSSH ではコマンドが実行されず、対話シェルに入る。
+  local tty_state=""
+  [[ -t 0 ]] && tty_state="$(stty -g)"
+  {
+    [[ -n "$tty_state" ]] && stty -echo echonl
+    ssh <windows-host> "bash -lc 'kt-dev-up -p $1-dev -b $1'" || return 1
+  } always {
+    [[ -n "$tty_state" ]] && stty "$tty_state"
+  }
+  # ここで張る接続が、ほかの ssh が相乗りする master になる。
+  kt-port-forward "devc-win-$1"
+}
+
+function win-dev-shell() {
+  if (( $# != 1 )) || [[ -z "$1" ]]; then
+    print -u2 "usage: win-dev-shell <project>"
+    return 2
+  fi
+  # master があれば相乗りし、無ければ転送なしの単独の接続で入る。
+  # この接続を master にすると、次の win-dev-up が master を張り直すときに切れる。
+  ssh -o ControlMaster=no -o ClearAllForwardings=yes -o RequestTTY=yes \
+    -o RemoteCommand="cd /workspaces/$1 && exec zsh -l" "devc-win-$1"
 }
 ```
 
-`dev-container.sh` と `kt-dev-up` では、リモートでの呼び出し方が非対称です。`dev-container.sh` は実行ファイルの絶対パス指定なので `ssh <windows-host> <dev-container.sh の絶対パス> ...` とそのまま書けますが、`kt-dev-up` は `karakuri.sh` が `source` で定義する関数なので、`ssh <host> <command>` の非対話・非ログイン経路には存在しません。`bash -lc '...'` を 1 つの引数としてリモートへ渡し（上の例のようにクォートを 2 段重ねます）、login shell として `~/.bash_profile`（[host-tools/README.md](../../host-tools/README.md) 参照）を読ませて関数を見えるようにする必要があります（実機で確認済み）。この形はリモート側のシェルが単引用符を剥がすことに依存する二段構えで、実測した環境は Windows の OpenSSH の `DefaultShell` に Git Bash の `bash.exe` が設定されたものです。
+`win-dev-up` が `stty` で手元の表示を止めるのは、コマンドを付けた `ssh` には端末が割り当たらず、Windows 側の bw がマスターパスワードの入力を隠せないためです。`ssh -t` で端末を割り当てる方法は使えません。コマンドが実行されず、対話シェルに入ります（利用者の Windows の OpenSSH で観測した挙動で、版は未確認です）。
 
-転送が張れないときに「警告に留めて入る」が単純には成立しない点に注意してください。上の設定は `ExitOnForwardFailure yes` を持つため、転送先のポートが bind できない状態では `ssh devc-win-<your-project>` そのものが `Could not request local forwarding.` で失敗し、**入れません**。通常経路で転送が張れなくても入れる（`kt-dev-up` は非ゼロで終わりますが、起動と注入は済んでいるので `kt-dev-shell` で入れます）のは、`docker exec` で入る経路と転送が別プロセスだからです。1 ホップ経路は同じ ssh セッションなのでこの前提が無く、入る側だけを通すには `-o ClearAllForwardings=yes` で転送を外して繋ぎ直す必要があります。`win-dock` はこれを行っています。`ExitOnForwardFailure` を `no` に緩めて済ませないでください——それを外すと `kt-port-forward` が転送の失敗を検出できなくなります（転送が無いまま master だけ残り、成功したように見えます）。この関数は規約の吸収と同じ扱いで利用者側に置くもので、karakuri の配布物には入りません。
+`dev-container.sh` と `kt-dev-up` では、リモートでの呼び出し方が非対称です。`dev-container.sh` は実行ファイルの絶対パス指定なので `ssh <windows-host> <dev-container.sh の絶対パス> ...` とそのまま書けますが、`kt-dev-up` は `karakuri.sh` が `source` で定義する関数なので、`ssh <host> <command>` の非対話・非ログイン経路には存在しません。`bash -lc '...'` を 1 つの引数としてリモートへ渡し（上の `win-dev-up` のようにクォートを 2 段重ねます）、login shell として `~/.bash_profile`（[host-tools/README.md](../../host-tools/README.md) 参照）を読ませて関数を見えるようにする必要があります（実機で確認済み）。この形はリモート側のシェルが単引用符を剥がすことに依存する二段構えで、実測した環境は Windows の OpenSSH の `DefaultShell` に Git Bash の `bash.exe` が設定されたものです。
 
-### 作業ディレクトリを固定する
+`win-dev-shell` が `ControlMaster=no` で入るのは、入室の接続を master にしないためです。`kt-port-forward` は毎回 master を落としてから張り直すので、入室の接続が master になっていると、次の `win-dev-up` で作業中の接続が切れます。`ControlMaster=no` でも、既にある master には相乗りします。
 
-この経路では `-w` は使えません。`stdio` はコンテナ内の sshd を起動するだけで、ログイン後の作業ディレクトリは sshd とログインシェルが決めます。
+`win-dev-shell` は常に `ClearAllForwardings=yes` を付けるので、転送を張れない状態でも入れます。上の設定は `ExitOnForwardFailure yes` を持つため、転送を外さずに繋ぐと、転送先のポートが bind できないときは `Could not request local forwarding.` で接続そのものが失敗します。`ExitOnForwardFailure` を `no` に緩めて済ませないでください——それを外すと `kt-port-forward` が転送の失敗を検出できなくなります（転送が無いまま master だけ残り、成功したように見えます）。
 
-固定したい場合は、`win-dock` の接続段——通常の `ssh "devc-win-$1"`（`if` 側）と、転送が失敗したときのフォールバック `ssh -o ClearAllForwardings=yes "devc-win-$1"`（`else` 側）——の両方に `-o RequestTTY=yes -o RemoteCommand="cd <workspace> && exec zsh -l"` を渡してください。片方だけに付けると、転送が失敗した回だけ作業ディレクトリが home に戻ります。
+この経路では `-w` は使えません。`stdio` はコンテナ内の sshd を起動するだけで、ログイン後の作業ディレクトリは sshd とログインシェルが決めます。そのため `win-dev-shell` は `RemoteCommand` で移動します。`~/.ssh/config` の `Host` ブロックに `RemoteCommand` を書く形は勧めません。その Host では `ssh <host> <command>` と `sftp` が `Cannot execute command-line and remote command.` で失敗します（OpenSSH 9.2p1 での実測では、`kt-port-forward` の `ssh -fN` は `-N` がセッションチャネルを開かないため影響を受けず、`scp` は自身で `-oRemoteCommand=none` を付けるため影響を受けません）。接続するときにだけ渡せばこの副作用がありません。
 
-`~/.ssh/config` の `Host` ブロックに `RemoteCommand` を書く形は勧めません。その Host では `ssh <host> <command>` と `sftp` が `Cannot execute command-line and remote command.` で失敗します（OpenSSH 9.2p1 での実測では、`kt-port-forward` の `ssh -fN` は `-N` がセッションチャネルを開かないため影響を受けず、`scp` は自身で `-oRemoteCommand=none` を付けるため影響を受けません）。接続段にだけ渡せばこの副作用がありません。
+この 2 つの関数は規約の吸収と同じ扱いで利用者側に置くもので、karakuri の配布物には入りません。
 
 ## VS Code 利用者の設定
 
